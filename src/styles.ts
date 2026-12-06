@@ -1,5 +1,12 @@
 import { css } from "lit";
 
+/**
+ * 样式约定：
+ * - 品牌层只读 `--yl-*`（yeelight / yeelight pro 主题定义），缺失时回落到 HA 原生 token，再回落到字面量。
+ * - 不读 HA 已移除的旧变量族（paper / mdc 控件 / 旧版 switch 与 select / state-icon-active），读了也拿不到值。
+ * - 把品牌 token 映射到 HA 原生控件变量（`--ha-switch-*`、`--control-slider-*`、`--ha-slider-*`），让原生控件跟随品牌。
+ * - 所有过渡动画在 `prefers-reduced-motion: reduce` 下降级为无动画。
+ */
 export const cardStyles = css`
   :host {
     display: block;
@@ -7,11 +14,56 @@ export const cardStyles = css`
   }
 
   ha-card {
+    /* 品牌语义 token：定义在 ha-card 上，使卡片级 theme 注入的 --yl-* 也能参与解析 */
+    --yc-accent: var(--yl-accent, var(--primary-color, #03a9f4));
+    --yc-warm: var(--yl-warm, #f6a400);
+    --yc-surface: var(--yl-surface, var(--ha-card-background, var(--card-background-color, #fff)));
+    --yc-surface-soft: var(--yl-surface-soft, var(--secondary-background-color, #f3f3f3));
+    --yc-surface-elevated: var(--yl-surface-elevated, var(--ha-card-background, var(--card-background-color, #fff)));
+    --yc-accent-soft: var(--yl-accent-soft, color-mix(in srgb, var(--yc-accent) 16%, transparent));
+    --yc-border: var(--yl-border, var(--divider-color, rgba(0, 0, 0, 0.12)));
+    --yc-text: var(--yl-text, var(--primary-text-color, #212121));
+    --yc-muted: var(--yl-muted, var(--secondary-text-color, #727272));
+    --yc-good: var(--yl-state-good-color, var(--success-color, #43a047));
+    --yc-warn: var(--yl-state-warn-color, var(--warning-color, #ffb300));
+    --yc-danger: var(--yl-state-danger-color, var(--error-color, #db4437));
+    --yc-radius: var(--yl-radius-card, var(--ha-card-border-radius, 12px));
+    --yc-shadow: var(--yl-card-shadow, none);
+    --yc-control-active: var(--yl-control-active-color, var(--yc-accent));
+    --yc-control-idle: var(--yl-control-idle-color, color-mix(in srgb, var(--yc-muted) 55%, transparent));
+    /* 品牌琥珀作文字/描边/填充时的安全色：#FFB84D 在白底上只有 1.72、承白字只有 2.20，
+       做不了正文色也做不了选中态填充。直接用 --primary-color —— 六套主题里它已经是对比度
+       审计过的档位（浅色 40 档 #C87E00，深色 60 档 #FFA811），同时满足「白底文字 >= 3」
+       与「承白字 >= 3」。不再引入 --yl-control-ink-color：它今天在六套主题里与 primary-color
+       完全相同，多一个 token 只是多一处要同步的地方。 */
+    --yc-ink: var(--primary-color, #c87e00);
+    --yc-focus-ring: 0 0 0 2px var(--yc-surface), 0 0 0 4px var(--yc-accent);
+
+    /* 映射到 HA 原生控件 token。
+       选中态填充一律走 --yc-ink 而不是 --yc-control-active：后者是纯装饰琥珀，
+       在浅色主题里既看不清（轨道对卡底 1.72）也托不住白色滑块（1.72）。
+       轨道/滑杆底色沿用 HA 原生派生（跟随主题色阶），不再用 --yc-control-idle 覆盖。 */
+    --ha-color-fill-primary-normal-resting: var(--yc-ink);
+    --ha-color-fill-primary-normal-hover: color-mix(in srgb, var(--yc-ink) 84%, var(--yc-text));
+    --ha-color-border-primary-loud: var(--yc-ink);
+    --ha-color-on-primary-normal: var(--yc-surface-elevated);
+    --ha-switch-thumb-background-color: var(--yc-surface-elevated);
+    --ha-switch-thumb-border-color: transparent;
+    --ha-switch-min-touch-size: 44px;
+    --control-slider-color: var(--yc-ink);
+    --control-slider-border-radius: 999px;
+    --ha-slider-thumb-color: var(--yc-ink);
+    --ha-slider-indicator-color: var(--yc-accent-soft);
+    --ha-icon-button-size: 44px;
+    --ha-button-height: 44px;
+
     height: 100%;
     overflow: hidden;
-    border-radius: var(--ha-card-border-radius, 12px);
-    background: var(--ha-card-background, var(--card-background-color, #fff));
-    color: var(--primary-text-color, #212121);
+    border-radius: var(--yc-radius);
+    background: var(--yc-surface);
+    box-shadow: var(--yc-shadow);
+    color: var(--yc-text);
+    transition: box-shadow 180ms ease, border-color 180ms ease;
   }
 
   .card {
@@ -19,11 +71,46 @@ export const cardStyles = css`
     gap: 12px;
     min-width: 0;
     padding: 16px;
+    border-radius: inherit;
   }
 
   .card.compact {
     gap: 10px;
     padding: 12px;
+  }
+
+  .card.fill {
+    min-height: 100%;
+    box-sizing: border-box;
+    grid-template-rows: auto 1fr;
+  }
+
+  /* appearance：filled / tonal / plain（默认为 default，不额外处理） */
+  .card.filled {
+    background: radial-gradient(
+      120% 90% at 100% 0%,
+      color-mix(in srgb, var(--yc-accent) 22%, transparent) 0%,
+      transparent 60%
+    ),
+      linear-gradient(180deg, var(--yc-surface-soft), var(--yc-surface));
+  }
+
+  .card.tonal {
+    background: color-mix(in srgb, var(--yc-accent) 8%, var(--yc-surface));
+  }
+
+  .card.plain {
+    background: transparent;
+    box-shadow: inset 0 0 0 1px var(--yc-border);
+  }
+
+  /* Yeelight Pro 品牌实体：角落的暖色光晕，使用主题变量而非硬编码 */
+  .card.pro {
+    background-image: radial-gradient(
+      140px 100px at 100% 0%,
+      color-mix(in srgb, var(--yc-warm) 16%, transparent),
+      transparent 70%
+    );
   }
 
   .card.vertical .header {
@@ -43,30 +130,49 @@ export const cardStyles = css`
     min-width: 0;
   }
 
+  .heading {
+    display: grid;
+    gap: 2px;
+    min-width: 0;
+  }
+
   .icon {
     display: grid;
     place-items: center;
-    width: 42px;
-    height: 42px;
+    width: 44px;
+    height: 44px;
     border: 0;
     border-radius: 999px;
-    background: var(--secondary-background-color, rgba(0, 0, 0, 0.06));
-    color: var(--primary-text-color, #212121);
+    background: var(--yc-surface-soft);
+    color: var(--yc-text);
     cursor: pointer;
     overflow: hidden;
+    -webkit-tap-highlight-color: transparent;
+    transition: background-color 180ms ease, color 180ms ease, transform 120ms ease;
   }
 
   .icon.square {
-    border-radius: 8px;
+    border-radius: calc(var(--yc-radius) - 4px);
   }
 
   .icon.rounded {
-    border-radius: 14px;
+    border-radius: calc(var(--yc-radius) + 2px);
   }
 
   .icon.active {
-    color: var(--primary-color, #03a9f4);
-    background: color-mix(in srgb, var(--primary-color, #03a9f4) 14%, transparent);
+    color: var(--yc-ink);
+    background: var(--yc-accent-soft);
+  }
+
+  /* 灯光卡片开启态走品牌暖色：底色保留暖调琥珀，图标本身必须用 --yc-ink。
+     --yc-warm (#F6A400) 在浅底上只有 1.9，图标会糊成一片。 */
+  .card.light .icon.active {
+    color: var(--yc-ink);
+    background: color-mix(in srgb, var(--yc-warm) 18%, transparent);
+  }
+
+  .icon:active {
+    transform: scale(0.94);
   }
 
   .entity-picture {
@@ -101,14 +207,15 @@ export const cardStyles = css`
   .subtitle,
   .state,
   .chip {
-    color: var(--secondary-text-color, #727272);
+    color: var(--yc-muted);
     font-size: 12px;
   }
 
   .state {
     justify-self: end;
-    max-width: 120px;
+    max-width: 160px;
     font-weight: 600;
+    font-variant-numeric: tabular-nums;
   }
 
   .body {
@@ -126,10 +233,26 @@ export const cardStyles = css`
     min-height: 24px;
     display: inline-flex;
     align-items: center;
-    border: 1px solid var(--divider-color, rgba(0, 0, 0, 0.12));
+    gap: 4px;
+    border: 1px solid var(--yc-border);
     border-radius: 999px;
     padding: 0 8px;
-    background: color-mix(in srgb, var(--secondary-background-color, #f3f3f3) 80%, transparent);
+    background: color-mix(in srgb, var(--yc-surface-soft) 80%, transparent);
+    transition: background-color 180ms ease, border-color 180ms ease;
+  }
+
+  .chip ha-icon {
+    --mdc-icon-size: 14px;
+    color: var(--yc-muted);
+  }
+
+  /* Yeelight Pro 品牌徽标 */
+  .chip.brand {
+    border-color: color-mix(in srgb, var(--yc-ink) 45%, transparent);
+    background: color-mix(in srgb, var(--yc-accent) 26%, var(--yc-surface));
+    color: var(--yc-ink);
+    font-weight: 600;
+    letter-spacing: 0.02em;
   }
 
   .controls,
@@ -140,32 +263,83 @@ export const cardStyles = css`
     min-width: 0;
   }
 
+  .controls {
+    align-items: center;
+  }
+
+  /* 原生控件 */
+  ha-switch.control-toggle {
+    --ha-switch-size: 32px;
+    min-height: 44px;
+  }
+
+  button.control-toggle {
+    min-width: 88px;
+  }
+
+  ha-control-slider.control-slider,
+  ha-slider.control-slider {
+    flex: 1 1 160px;
+    min-width: 140px;
+    --control-slider-thickness: 40px;
+  }
+
+  ha-selector.control-select {
+    flex: 0 1 auto;
+    min-width: 140px;
+    max-width: 100%;
+  }
+
+  .control-select-fallback {
+    display: inline-flex;
+    flex-direction: column;
+    gap: 2px;
+    min-width: 140px;
+    max-width: 100%;
+  }
+
+  ha-button.control-action {
+    --ha-button-height: 44px;
+  }
+
+  .value {
+    min-width: 48px;
+    text-align: right;
+    font-size: 13px;
+    font-weight: 600;
+    font-variant-numeric: tabular-nums;
+    color: var(--yc-text);
+  }
+
   button.text,
   select,
   input[type="range"] {
-    min-height: 36px;
+    min-height: 44px;
   }
 
   button.text,
   select {
-    border: 1px solid var(--divider-color, rgba(0, 0, 0, 0.12));
-    border-radius: 10px;
-    background: var(--secondary-background-color, #f3f3f3);
-    color: var(--primary-text-color, #212121);
+    border: 1px solid var(--yc-border);
+    border-radius: 12px;
+    background: var(--yc-surface-soft);
+    color: var(--yc-text);
     cursor: pointer;
     padding: 0 12px;
     font: inherit;
+    transition: border-color 180ms ease, background-color 180ms ease;
   }
 
   button.text:hover,
   select:hover {
-    border-color: var(--primary-color, #03a9f4);
+    border-color: var(--yc-ink);
   }
 
+  .icon:focus-visible,
+  .tile:focus-visible,
   button.text:focus-visible,
   select:focus-visible,
   input[type="range"]:focus-visible {
-    outline: 2px solid var(--primary-color, #03a9f4);
+    outline: 2px solid var(--yc-ink);
     outline-offset: 2px;
   }
 
@@ -184,7 +358,7 @@ export const cardStyles = css`
   input[type="range"] {
     flex: 1 1 150px;
     min-width: 140px;
-    accent-color: var(--primary-color, #03a9f4);
+    accent-color: var(--yc-ink);
   }
 
   .tile {
@@ -193,10 +367,42 @@ export const cardStyles = css`
     gap: 6px;
     flex: 1 1 150px;
     min-width: 140px;
-    border: 1px solid var(--divider-color, rgba(0, 0, 0, 0.12));
-    border-radius: 10px;
+    border: 1px solid var(--yc-border);
+    border-radius: calc(var(--yc-radius) - 2px);
     padding: 10px;
-    background: color-mix(in srgb, var(--secondary-background-color, #f3f3f3) 72%, transparent);
+    background: color-mix(in srgb, var(--yc-surface-soft) 72%, transparent);
+    cursor: pointer;
+    -webkit-tap-highlight-color: transparent;
+    transition: border-color 180ms ease, background-color 180ms ease, transform 120ms ease;
+  }
+
+  .tile:hover {
+    border-color: color-mix(in srgb, var(--yc-accent) 60%, var(--yc-border));
+    background: color-mix(in srgb, var(--yc-accent-soft) 50%, var(--yc-surface-soft));
+  }
+
+  .tile:active {
+    transform: scale(0.985);
+  }
+
+  .tile.unavailable {
+    opacity: 0.6;
+  }
+
+  .tile.readonly {
+    cursor: pointer;
+  }
+
+  .tile-head {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    min-width: 0;
+  }
+
+  .tile-head strong {
+    flex: 1 1 auto;
+    font-weight: 600;
   }
 
   .tile strong,
@@ -207,17 +413,109 @@ export const cardStyles = css`
     white-space: nowrap;
   }
 
+  .dot {
+    flex: 0 0 auto;
+    width: 8px;
+    height: 8px;
+    border-radius: 999px;
+    background: var(--yc-control-idle);
+  }
+
+  .dot.good {
+    background: var(--yc-good);
+  }
+
+  .dot.warn {
+    background: var(--yc-warn);
+  }
+
+  .dot.danger {
+    background: var(--yc-danger);
+  }
+
+  .tag {
+    flex: 0 0 auto;
+    padding: 0 6px;
+    border-radius: 999px;
+    background: color-mix(in srgb, var(--yc-muted) 16%, transparent);
+    color: var(--yc-muted);
+    font-size: 11px;
+    line-height: 16px;
+  }
+
+  .tile-state {
+    font-size: 13px;
+    font-variant-numeric: tabular-nums;
+    color: var(--yc-text);
+  }
+
+  /* 历史趋势迷你图 */
+  .history {
+    display: grid;
+    gap: 2px;
+    min-width: 0;
+  }
+
+  .sparkline {
+    display: block;
+    width: 100%;
+    height: 28px;
+    overflow: visible;
+  }
+
+  .sparkline .area {
+    fill: var(--yc-accent-soft);
+  }
+
+  .sparkline .line {
+    fill: none;
+    stroke: var(--yc-ink);
+    stroke-width: 2;
+    stroke-linecap: round;
+    stroke-linejoin: round;
+    vector-effect: non-scaling-stroke;
+  }
+
+  .range {
+    font-size: 11px;
+    color: var(--yc-muted);
+  }
+
   .error {
     border-radius: 8px;
     padding: 8px 10px;
-    color: var(--error-color, #db4437);
-    background: color-mix(in srgb, var(--error-color, #db4437) 10%, transparent);
+    color: var(--yc-danger);
+    background: color-mix(in srgb, var(--yc-danger) 10%, transparent);
     font-size: 12px;
   }
 
-  .empty {
-    color: var(--secondary-text-color, #727272);
+  .empty,
+  .empty-line {
+    color: var(--yc-muted);
     font-size: 13px;
+  }
+
+  .empty-line {
+    padding: 10px 12px;
+    border: 1px dashed var(--yc-border);
+    border-radius: calc(var(--yc-radius) - 2px);
+  }
+
+  /* 宽容器：horizontal 布局让头部与内容左右并列 */
+  @container (min-width: 520px) {
+    .card.horizontal {
+      grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+      align-items: center;
+    }
+
+    .card.horizontal .header {
+      grid-template-columns: auto minmax(0, 1fr);
+    }
+
+    .card.horizontal .state {
+      grid-column: 2;
+      justify-self: start;
+    }
   }
 
   @container (max-width: 360px) {
@@ -242,10 +540,28 @@ export const cardStyles = css`
     }
 
     input[type="range"],
+    ha-control-slider.control-slider,
+    ha-selector.control-select,
     .tile,
     select {
       min-width: 0;
       width: 100%;
+    }
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    ha-card,
+    .icon,
+    .chip,
+    .tile,
+    button.text,
+    select {
+      transition: none;
+    }
+
+    .icon:active,
+    .tile:active {
+      transform: none;
     }
   }
 `;

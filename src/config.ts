@@ -1,5 +1,5 @@
 import { definitionForType, normalizeCardType } from "./cards/definitions";
-import type { YeelightCardConfig } from "./types";
+import type { StateContent, YeelightCardConfig } from "./types";
 
 const DEFAULTS: Omit<YeelightCardConfig, "type"> = {
   layout: "default",
@@ -15,10 +15,15 @@ const DEFAULTS: Omit<YeelightCardConfig, "type"> = {
   show_state: true,
   hide_state: false,
   show_controls: true,
+  show_history: true,
+  show_diagnostics: true,
   state_color: false,
   fill_container: false,
   vertical: false
 };
+
+const SECONDARY_INFO = ["state", "entity-id", "last-changed", "area", "none"] as const;
+const STATE_CONTENT = ["state", "last-changed", "last-updated", "brightness", "color-temp", "effect"] as const;
 
 export function normalizeConfig(raw: unknown, fallbackType?: string): YeelightCardConfig {
   if (!raw || typeof raw !== "object") {
@@ -46,8 +51,8 @@ export function normalizeConfig(raw: unknown, fallbackType?: string): YeelightCa
     content_layout: pick(input.content_layout, ["horizontal", "vertical"], DEFAULTS.content_layout),
     appearance: pick(input.appearance, ["default", "filled", "tonal", "plain"], DEFAULTS.appearance),
     primary_info: pick(input.primary_info, ["name", "state"], DEFAULTS.primary_info),
-    secondary_info: pick(input.secondary_info, ["state", "entity-id", "last-changed", "none"], DEFAULTS.secondary_info),
-    state_content: stringArray(input.state_content),
+    secondary_info: pick(input.secondary_info, SECONDARY_INFO, DEFAULTS.secondary_info),
+    state_content: stateContent(input.state_content),
     icon_type: pick(input.icon_type, ["icon", "entity-picture", "none"], DEFAULTS.icon_type),
     icon_shape: pick(input.icon_shape, ["circle", "square", "rounded"], DEFAULTS.icon_shape),
     show_entity_picture: bool(input.show_entity_picture, DEFAULTS.show_entity_picture),
@@ -56,6 +61,8 @@ export function normalizeConfig(raw: unknown, fallbackType?: string): YeelightCa
     show_state: bool(input.show_state, DEFAULTS.show_state),
     hide_state: bool(input.hide_state, DEFAULTS.hide_state),
     show_controls: bool(input.show_controls, DEFAULTS.show_controls),
+    show_history: bool(input.show_history, DEFAULTS.show_history),
+    show_diagnostics: bool(input.show_diagnostics, DEFAULTS.show_diagnostics),
     state_color: bool(input.state_color, DEFAULTS.state_color),
     fill_container: bool(input.fill_container, DEFAULTS.fill_container),
     vertical: bool(input.vertical, DEFAULTS.vertical),
@@ -107,6 +114,10 @@ function stringArray(value: unknown): string[] | undefined {
   }
   const items = value.filter((item): item is string => typeof item === "string" && Boolean(item.trim())).map((item) => item.trim());
   return items.length ? items : undefined;
+}
+
+function stateContent(value: unknown): StateContent[] | undefined {
+  return stringArray(value)?.filter((item): item is StateContent => (STATE_CONTENT as readonly string[]).includes(item)) as StateContent[] | undefined;
 }
 
 function normalizeEntities(value: unknown): YeelightCardConfig["entities"] {

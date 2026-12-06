@@ -17,6 +17,17 @@ describe("config", () => {
     });
     expect(config).not.toHaveProperty("prefer_yeelight");
     expect(config).not.toHaveProperty("show_brand");
+    expect(config).toMatchObject({ show_history: true, show_diagnostics: true, secondary_info: "state" });
+  });
+
+  it("normalizes HA data-field toggles and area secondary info", () => {
+    expect(normalizeConfig({ type: "custom:yeelight-device-card", entity: "light.a", secondary_info: "area", show_history: false, show_diagnostics: false })).toMatchObject({
+      secondary_info: "area",
+      show_history: false,
+      show_diagnostics: false
+    });
+    expect(normalizeConfig({ type: "custom:yeelight-device-card", entity: "light.a", secondary_info: "planet" }).secondary_info).toBe("state");
+    expect(normalizeConfig({ type: "custom:yeelight-device-card", entity: "light.a", show_history: "yes" }).show_history).toBe(true);
   });
 
   it("normalizes additional entities", () => {

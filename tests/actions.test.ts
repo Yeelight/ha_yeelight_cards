@@ -87,4 +87,64 @@ describe("actions", () => {
 
     expect(moreInfo).toEqual([{ entityId: "light.main" }, { entityId: "light.main" }]);
   });
+
+  it("runs perform-action (HA ui_action format) and passes targets through like native call-service", async () => {
+    const calls: Array<Record<string, unknown>> = [];
+    const ha = hass({ "light.main": entity("light.main", "on") }, calls);
+    const host = document.createElement("div");
+    const normalized = normalizeEntityForTest("light.main");
+
+    await runLovelaceAction(
+      host,
+      ha,
+      normalizeConfig({
+        type: "custom:yeelight-light-card",
+        entity: "light.main",
+        tap_action: { action: "perform-action", perform_action: "light.turn_on", data: { brightness_pct: 30 } }
+      }),
+      normalized,
+      "tap"
+    );
+    // 没有目标时只有服务数据：目标可以是设备/区域/标签，HA 侧校验
+    await runLovelaceAction(
+      host,
+      ha,
+      normalizeConfig({
+        type: "custom:yeelight-light-card",
+        entity: "light.main",
+        tap_action: { action: "call-service", service: "light.turn_on", service_data: { brightness_pct: 40 }, target: { area_id: "bedroom" } }
+      }),
+      normalized,
+      "tap"
+    );
+    await runLovelaceAction(
+      host,
+      ha,
+      normalizeConfig({ type: "custom:yeelight-light-card", entity: "light.main", tap_action: { action: "perform-action", perform_action: "scene.turn_on", target: { entity_id: "scene.sleep" } } }),
+      normalized,
+      "tap"
+    );
+    await expect(
+      runLovelaceAction(host, ha, normalizeConfig({ type: "custom:yeelight-light-card", entity: "light.main", tap_action: { action: "perform-action" } }), normalized, "tap")
+    ).rejects.toThrow("perform_action");
+
+    expect(calls).toEqual([
+      { domain: "light", service: "turn_on", data: { brightness_pct: 30 } },
+      { domain: "light", service: "turn_on", data: { brightness_pct: 40, area_id: "bedroom" } },
+      { domain: "scene", service: "turn_on", data: { entity_id: "scene.sleep" } }
+    ]);
+  });
 });
+
+function normalizeEntityForTest(entityId: string) {
+  return {
+    entityId,
+    domain: entityId.split(".")[0],
+    state: "on",
+    name: entityId,
+    icon: "mdi:lightbulb",
+    available: true,
+    readOnly: false,
+    attributes: {}
+  };
+}

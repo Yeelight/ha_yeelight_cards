@@ -26,7 +26,11 @@ export function normalizeEntity(hass: HomeAssistant | undefined, entityId: strin
     available: hass.connected !== false && stateObj.state !== "unavailable" && (stateObj.state !== "unknown" || ACTION_DOMAINS.has(domain)),
     readOnly: READ_ONLY_DOMAINS.has(domain),
     attributes: stateObj.attributes ?? {},
-    lastChanged: stateObj.last_changed
+    lastChanged: stateObj.last_changed,
+    lastUpdated: stateObj.last_updated,
+    unit: stringAttr(stateObj.attributes, "unit_of_measurement"),
+    deviceClass: stringAttr(stateObj.attributes, "device_class"),
+    stateClass: stringAttr(stateObj.attributes, "state_class")
   };
 }
 
@@ -61,6 +65,11 @@ export function stateLabel(entity: NormalizedEntity, hass?: HomeAssistant): stri
   if (ACTION_DOMAINS.has(entity.domain) && entity.state === "unknown") {
     return localize(hass, "state.action");
   }
+  // 优先交给 HA 自己格式化：按 locale 与 device_class 处理单位间距、时长、温度等（如 "21.5 °C"）。
+  const stateObj = hass?.states?.[entity.entityId];
+  if (stateObj && hass.formatEntityState && entity.state !== "unavailable" && entity.state !== "unknown") {
+    return hass.formatEntityState(stateObj);
+  }
   const unit = stringAttr(entity.attributes, "unit_of_measurement");
   if (unit) {
     return `${entity.state} ${unit}`;
@@ -88,9 +97,47 @@ function friendlyName(stateObj: HassEntity): string {
   return typeof stateObj.attributes?.friendly_name === "string" && stateObj.attributes.friendly_name.trim() ? stateObj.attributes.friendly_name : stateObj.entity_id;
 }
 
+// HA 原生 device_class → 图标；与 HA domainIcon 的常用子集保持一致，registry/attributes 里有 device_class 就不再落到通用图标。
+const DEVICE_CLASS_ICONS: Record<string, string> = {
+  temperature: "mdi:thermometer",
+  humidity: "mdi:water-percent",
+  illuminance: "mdi:brightness-5",
+  power: "mdi:flash",
+  energy: "mdi:lightning-bolt",
+  voltage: "mdi:sine-wave",
+  current: "mdi:current-ac",
+  battery: "mdi:battery",
+  signal_strength: "mdi:wifi",
+  timestamp: "mdi:clock-outline",
+  duration: "mdi:timer-outline",
+  pressure: "mdi:gauge",
+  carbon_dioxide: "mdi:molecule-co2",
+  carbon_monoxide: "mdi:molecule-co",
+  pm25: "mdi:blur",
+  pm10: "mdi:blur",
+  gas: "mdi:meter-gas",
+  weight: "mdi:weight-kilogram",
+  distance: "mdi:arrow-expand-horizontal",
+  door: "mdi:door-open",
+  window: "mdi:window-open",
+  lock: "mdi:lock",
+  motion: "mdi:motion-sensor",
+  occupancy: "mdi:home-outline",
+  presence: "mdi:account",
+  smoke: "mdi:smoke-detector",
+  connectivity: "mdi:connection",
+  plug: "mdi:power-plug",
+  update: "mdi:package-up",
+  moisture: "mdi:water"
+};
+
 function iconFor(stateObj: HassEntity, domain: string): string {
   if (typeof stateObj.attributes?.icon === "string" && stateObj.attributes.icon) {
     return stateObj.attributes.icon;
+  }
+  const deviceClass = stringAttr(stateObj.attributes ?? {}, "device_class");
+  if (deviceClass && DEVICE_CLASS_ICONS[deviceClass]) {
+    return DEVICE_CLASS_ICONS[deviceClass];
   }
   return (
     {

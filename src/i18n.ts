@@ -23,6 +23,26 @@ export function domainText(hass: HomeAssistant | undefined, domain: string): str
   return hasTranslation(key) ? localize(hass, key) : domain;
 }
 
+/** 相对时间（刚刚 / N 分钟前 / N 小时前 / N 天前）；无效时间返回空串。 */
+export function relativeTime(hass: HomeAssistant | undefined, value: string | undefined, now: number = Date.now()): string {
+  const time = value ? Date.parse(value) : Number.NaN;
+  if (!Number.isFinite(time)) {
+    return "";
+  }
+  const minutes = Math.max(0, Math.floor((now - time) / 60000));
+  if (minutes < 1) {
+    return localize(hass, "time.just_now");
+  }
+  if (minutes < 60) {
+    return localize(hass, "time.minutes_ago", { count: minutes });
+  }
+  const hours = Math.floor(minutes / 60);
+  if (hours < 24) {
+    return localize(hass, "time.hours_ago", { count: hours });
+  }
+  return localize(hass, "time.days_ago", { count: Math.floor(hours / 24) });
+}
+
 export function cardKey(kind: CardKind, field: "name" | "description" | "label"): TranslationKey {
   return `card.${kind}.${field}` as TranslationKey;
 }

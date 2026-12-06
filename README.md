@@ -87,8 +87,18 @@ The visual editor exposes Home Assistant native fields:
 - display controls: `primary_info`, `secondary_info`, `state_content`,
   `icon_type`, `icon_shape`, `show_entity_picture`, `show_name`, `show_icon`,
   `show_state`, `hide_state`, `show_controls`, `state_color`
+- HA data: `show_history` (default `true`) draws a 24-hour recorder sparkline
+  and min/max range for numeric sensors; `show_diagnostics` (default `true`)
+  keeps entities whose `entity_category` is `diagnostic` on device cards
+  (they are always sorted after the main capabilities and tagged "诊断 / Diagnostic")
 - actions: `tap_action`, `hold_action`, `double_tap_action`,
-  `icon_tap_action`, `icon_hold_action`, `icon_double_tap_action`
+  `icon_tap_action`, `icon_hold_action`, `icon_double_tap_action`, with
+  `more-info`, `toggle`, `call-service`, `perform-action`, `navigate` and `url`
+
+`secondary_info` accepts `state`, `entity-id`, `last-changed`, `area` (area
+registry name, falling back to the device area) and `none`. `state_content`
+accepts `state`, `last-changed`, `last-updated`, `brightness`,
+`color-temp` and `effect`; values are joined with a middle dot.
 
 Card picker metadata is registered through `window.customCards`; every card
 class also exposes static `getConfigElement()` and `getStubConfig()`.
@@ -109,12 +119,27 @@ Cards only use standard Home Assistant services:
 Unavailable, read-only, or unsupported entities are shown without write
 controls.
 
+Controls are rendered with Home Assistant native elements when they are
+registered (`ha-switch`, `ha-control-slider`, `ha-selector`, `ha-button`)
+so they follow the active theme, keyboard and screen-reader behaviour; an
+accessible HTML fallback is used otherwise. Clicks inside a control never
+trigger the card surface gesture. Numeric sensor tiles read
+`history/history_during_period` through the Home Assistant websocket and show
+the range from the recorder; when the recorder is unavailable the tile simply
+has no sparkline.
+
 ## Yeelight Pro Awareness
 
 When Home Assistant registry APIs are available, cards identify entities from
-the `yeelight_pro` platform and can auto-group same-device Yeelight Pro entities
-into room, channel, strip, health, scene, panel, and device summaries. If the
-registry cannot be read, configured `entities` still render normally.
+the `yeelight_pro` platform (or devices whose identifiers use the
+`yeelight_pro` domain), show a "Yeelight Pro" chip and badge the card, and can
+auto-group same-device Yeelight Pro entities into room, channel, strip, health,
+scene, panel, and device summaries. The device card lists every entity of the
+device regardless of platform. Colours come from the theme's `--yl-*` brand
+variables (`--yl-accent`, `--yl-warm`, `--yl-surface`, `--yl-border`, …)
+and fall back to Home Assistant tokens, so the `yeelight` / `yeelight pro`
+themes restyle the cards without any card-level override. If the registry
+cannot be read, configured `entities` still render normally.
 
 ## Development
 

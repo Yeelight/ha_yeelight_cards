@@ -86,8 +86,16 @@ entities:
 - 显示控制：`primary_info`、`secondary_info`、`state_content`、
   `icon_type`、`icon_shape`、`show_entity_picture`、`show_name`、
   `show_icon`、`show_state`、`hide_state`、`show_controls`、`state_color`
+- HA 数据：`show_history`（默认 `true`）为数值传感器绘制 recorder 近 24 小时趋势线与最值区间；
+  `show_diagnostics`（默认 `true`）控制设备卡是否展示 `entity_category: diagnostic` 的实体
+  （无论如何诊断实体都排在主能力之后并带「诊断」标签）
 - 动作：`tap_action`、`hold_action`、`double_tap_action`、
-  `icon_tap_action`、`icon_hold_action`、`icon_double_tap_action`
+  `icon_tap_action`、`icon_hold_action`、`icon_double_tap_action`，
+  支持 `more-info`、`toggle`、`call-service`、`perform-action`、`navigate`、`url`
+
+`secondary_info` 可选 `state`、`entity-id`、`last-changed`、`area`（区域注册表名称，
+实体无区域时回落到设备区域）、`none`；`state_content` 可选 `state`、`last-changed`、
+`last-updated`、`brightness`、`color-temp`、`effect`，多项以「·」连接。
 
 卡片选择器元数据通过 `window.customCards` 注册；每个卡片类也提供静态
 `getConfigElement()` 和 `getStubConfig()`。
@@ -106,11 +114,20 @@ entities:
 
 不可用、只读或不支持的实体只展示状态，不显示写控制项。
 
+控件优先使用 Home Assistant 原生元素（`ha-switch`、`ha-control-slider`、`ha-selector`、
+`ha-button`），跟随当前主题、键盘与读屏行为；元素未注册时回落到无障碍 HTML 控件。
+控件内部的点击不会触发卡面手势。数值传感器磁贴通过 Home Assistant WebSocket 调用
+`history/history_during_period` 读取 recorder 历史，展示趋势线与区间；recorder 不可用时只是不画线。
+
 ## Yeelight Pro 感知
 
-当 Home Assistant registry API 可用时，卡片会识别 `yeelight_pro` 平台实体，
+当 Home Assistant registry API 可用时，卡片会识别 `yeelight_pro` 平台实体
+（或设备 identifiers 使用 `yeelight_pro` 域的实体），显示「Yeelight Pro」徽标并给卡片加品牌标识，
 并可自动聚合同一设备下的 Yeelight Pro 实体，用于房间、多通道、灯带、健康、
-场景、面板和设备摘要。若 registry 不可读，手动配置的 `entities` 仍会正常渲染。
+场景、面板和设备摘要；设备卡会列出该设备的全部实体（不限平台）。颜色全部取自主题的
+`--yl-*` 品牌变量（`--yl-accent`、`--yl-warm`、`--yl-surface`、`--yl-border` 等），
+缺失时回落到 Home Assistant 原生 token，因此 `yeelight` / `yeelight pro` 主题无需卡片级覆盖即可换肤。
+若 registry 不可读，手动配置的 `entities` 仍会正常渲染。
 
 ## 开发
 

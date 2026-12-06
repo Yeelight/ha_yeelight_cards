@@ -1,4 +1,4 @@
-import { domainOf, normalizeEntity, numberAttr } from "./entity";
+import { normalizeEntity, numberAttr } from "./entity";
 import type { HomeAssistant, LovelaceActionConfig, LovelaceActionTrigger, NormalizedEntity, YeelightCardConfig } from "./types";
 
 const TOGGLE_DOMAINS = new Set(["light", "switch", "fan"]);
@@ -28,7 +28,19 @@ export async function runLovelaceAction(host: HTMLElement, hass: HomeAssistant |
     await callConfiguredService(hass, actionConfig);
     return;
   }
+  if (action === "perform-action") {
+    // HA ≥ 2024.7 可视化编辑器 ui_action 选择器输出的动作格式：perform_action + target + data。
+    if (!actionConfig?.perform_action) {
+      throw new Error("perform-action requires perform_action: domain.service.");
+    }
+    await callConfiguredService(hass, { service: actionConfig.perform_action, service_data: actionConfig.data, target: actionConfig.target });
+    return;
+  }
   if (action === "navigate" && actionConfig?.navigation_path) {
+    if (typeof window.navigate === "function") {
+      window.navigate(actionConfig.navigation_path, { replace: actionConfig.navigation_replace_path });
+      return;
+    }
     history.pushState(null, "", actionConfig.navigation_path);
     window.dispatchEvent(new CustomEvent("location-changed"));
     return;
@@ -115,14 +127,11 @@ async function callConfiguredService(hass: HomeAssistant | undefined, actionConf
   if (!domain || !service) {
     throw new Error("call-service action requires service: domain.service.");
   }
+  // 与 HA 原生 call-service 语义一致：service_data 与 target 原样合并透传，
+  // 目标可以是 entity_id / device_id / area_id / label_id，也可以没有目标；合法性交给 HA 校验。
   const data = record(actionConfig.service_data);
   const target = record(actionConfig.target);
-  const entityId = singleEntity(data.entity_id ?? target.entity_id);
-  if (!entityId) {
-    throw new Error("call-service action requires one entity_id.");
-  }
-  ensureWritable(hass, entityId);
-  await hass.callService(domain, service, { ...data, ...target, entity_id: entityId });
+  await hass.callService(domain, service, { ...data, ...target });
 }
 
 function ensureWritable(hass: HomeAssistant | undefined, entityId: string): NormalizedEntity {
@@ -155,8 +164,4 @@ function clampNumber(entity: NormalizedEntity, value: number): number {
 
 function record(value: unknown): Record<string, unknown> {
   return value && typeof value === "object" && !Array.isArray(value) ? (value as Record<string, unknown>) : {};
-}
-
-function singleEntity(value: unknown): string | undefined {
-  return typeof value === "string" && domainOf(value) ? value : undefined;
 }

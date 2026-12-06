@@ -30,6 +30,10 @@ export function supportsRelatedKind(kind: CardKind, entity: NormalizedEntity): b
   if (isLowSignalUnknown(entity)) {
     return false;
   }
+  if (kind === "device") {
+    // 设备卡展示该设备的全部能力实体（不限平台），由 entity_category 排序区分主实体与诊断实体。
+    return true;
+  }
   if (kind === "health") {
     return ["sensor", "binary_sensor", "update"].includes(entity.domain) || isDiagnosticSwitch(entity);
   }
@@ -39,7 +43,7 @@ export function supportsRelatedKind(kind: CardKind, entity: NormalizedEntity): b
   if (kind === "strip") {
     return isStripEntity(entity) || isModeEntity(entity) || isEffectParameter(entity);
   }
-  if (kind === "channel" || kind === "room" || kind === "device") {
+  if (kind === "channel" || kind === "room") {
     return isLightingLayer(entity) || isRelayEntity(entity) || isUsefulSensor(entity);
   }
   return true;
@@ -47,6 +51,15 @@ export function supportsRelatedKind(kind: CardKind, entity: NormalizedEntity): b
 
 export function relatedRank(kind: CardKind, entity: NormalizedEntity): number {
   const text = entityText(entity);
+  if (kind === "device") {
+    // 设备卡：可控主能力在前，只读测量居中，更新/事件垫底；诊断类再由 entity_category 整体后移。
+    if (entity.domain === "light") return 0;
+    if (["switch", "fan", "cover", "climate", "lock", "media_player"].includes(entity.domain)) return 1;
+    if (["button", "scene", "select"].includes(entity.domain)) return 2;
+    if (entity.domain === "number") return 3;
+    if (entity.domain === "sensor" || entity.domain === "binary_sensor") return 4;
+    return 5;
+  }
   if (kind === "health") {
     if (/online|在线|lan|局域网|gateway|网关|cloud|云/.test(text)) return 0;
     if (/firmware|固件|update/.test(text)) return 1;
