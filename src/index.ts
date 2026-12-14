@@ -3,6 +3,7 @@ import { CARD_DEFINITIONS } from "./cards/definitions";
 import { YeelightCardEditor } from "./editor";
 import { createEditorElement, EDITOR_TAG, LEGACY_EDITOR_TAG } from "./editor-element";
 import { findEntity, domainOf, isYeelightCandidate } from "./entity";
+import { localize } from "./i18n";
 import { stubConfig } from "./config";
 import type { CardDefinition, HomeAssistant } from "./types";
 
@@ -74,7 +75,7 @@ function suggestion(hass: HomeAssistant, entityId: string, definition: CardDefin
     return null;
   }
   return {
-    label: definition.label,
+    label: localize(hass, definition.labelKey),
     config: {
       type: definition.type,
       entity: entityId
@@ -84,7 +85,7 @@ function suggestion(hass: HomeAssistant, entityId: string, definition: CardDefin
 
 function isMeaningfulSuggestion(hass: HomeAssistant, entityId: string, definition: CardDefinition): boolean {
   const domain = domainOf(entityId);
-  if (isYeelightCandidate(hass.states[entityId])) {
+  if (isYeelightCandidate(hass.states[entityId], hass)) {
     return true;
   }
   if (definition.semantic === "light") {

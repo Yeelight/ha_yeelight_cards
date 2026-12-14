@@ -6,12 +6,14 @@ import { createHash } from "node:crypto";
 const url = process.env.HA_LIVE_URL ?? "http://localhost:18124/yeelight-cards-live-validation/cards";
 const username = process.env.HA_LIVE_USERNAME ?? "lucore_test";
 const password = process.env.HA_LIVE_PASSWORD ?? "Lucore2026!";
+const storageState = process.env.HA_LIVE_STORAGE_STATE;
 const bundlePath = process.env.HA_LIVE_CARD_BUNDLE ?? resolve(import.meta.dirname, "../dist/ha_yeelight_cards.js");
 const interceptBundle = process.env.HA_LIVE_INTERCEPT_BUNDLE === "1";
 const staticResourceRe = /\/local\/ha_yeelight_cards\/ha_yeelight_cards\.js(?:\?|$)/;
 const browser = await chromium.launch({ headless: process.env.HA_LIVE_HEADLESS !== "0" });
 const context = await browser.newContext({
   locale: process.env.HA_LIVE_LOCALE ?? "zh-CN",
+  ...(storageState ? { storageState } : {}),
   viewport: { width: 1280, height: 900 }
 });
 const cardBundle = await readFile(bundlePath);
@@ -140,11 +142,11 @@ function sha256(value) {
 }
 
 function nativeLabels() {
-  return ["实体", "标题", "名称", "图标", "图标高度", "颜色", "主题", "列数", "布局", "内容布局", "隐藏状态", "显示名称", "显示实体图片", "显示控制项", "点击", "图标点击", "长按", "图标长按", "双击", "图标双击"];
+  return ["实体", "标题", "名称", "图标", "图标高度", "颜色", "主题", "列数", "布局", "内容布局", "显示状态", "显示名称", "图标类型", "显示控制项", "点击", "图标点击", "长按", "图标长按", "双击", "图标双击"];
 }
 
 function nativeFieldNames() {
-  return ["entity", "entities", "title", "name", "icon", "icon_height", "color", "theme", "columns", "layout", "content_layout", "vertical", "fill_container", "primary_info", "secondary_info", "state_content", "icon_type", "icon_shape", "show_entity_picture", "show_name", "show_icon", "show_state", "hide_state", "show_controls", "state_color", "appearance", "tap_action", "icon_tap_action", "hold_action", "icon_hold_action", "double_tap_action", "icon_double_tap_action"];
+  return ["entity", "entities", "title", "name", "icon", "icon_height", "color", "theme", "columns", "layout", "content_layout", "fill_container", "primary_info", "secondary_info", "state_content", "icon_type", "icon_shape", "show_name", "show_state", "show_controls", "state_color", "appearance", "tap_action", "icon_tap_action", "hold_action", "icon_hold_action", "double_tap_action", "icon_double_tap_action"];
 }
 
 async function authenticate(page, targetUrl = url) {

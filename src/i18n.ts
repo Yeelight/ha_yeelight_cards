@@ -8,7 +8,7 @@ export function localize(hass: HomeAssistant | undefined, key: string, values: R
   return interpolate(dictionary[key as TranslationKey] ?? EN[key as TranslationKey] ?? key, values);
 }
 
-export function localizeStatic(key: string, language = "zh-Hans"): string {
+export function localizeStatic(key: string, language: string = defaultStaticLanguage()): string {
   const dictionary = isChinese(language) ? ZH : EN;
   return interpolate(dictionary[key as TranslationKey] ?? EN[key as TranslationKey] ?? key);
 }
@@ -48,7 +48,18 @@ export function cardKey(kind: CardKind, field: "name" | "description" | "label")
 }
 
 function localeOf(hass: HomeAssistant | undefined): Locale {
-  return isChinese(hass?.locale?.language) ? "zh" : "en";
+  const lang = hass?.locale?.language ?? defaultStaticLanguage();
+  return isChinese(lang) ? "zh" : "en";
+}
+
+function defaultStaticLanguage(): string {
+  if (typeof navigator !== "undefined" && typeof navigator.language === "string" && navigator.language.trim()) {
+    return navigator.language;
+  }
+  if (typeof document !== "undefined" && typeof document.documentElement?.lang === "string" && document.documentElement.lang.trim()) {
+    return document.documentElement.lang;
+  }
+  return "en";
 }
 
 function hasTranslation(key: string): key is TranslationKey {
@@ -56,7 +67,7 @@ function hasTranslation(key: string): key is TranslationKey {
 }
 
 function isChinese(language: string | undefined): boolean {
-  return !language || /^zh\b|^zh-/i.test(language);
+  return Boolean(language && /^zh\b|^zh-/i.test(language));
 }
 
 function interpolate(template: string, values: Record<string, string | number> = {}): string {

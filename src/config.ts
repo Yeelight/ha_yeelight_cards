@@ -1,5 +1,5 @@
 import { definitionForType, normalizeCardType } from "./cards/definitions";
-import type { StateContent, YeelightCardConfig } from "./types";
+import type { EntityNameConfig, EntityNamePart, StateContent, YeelightCardConfig } from "./types";
 
 const DEFAULTS: Omit<YeelightCardConfig, "type"> = {
   layout: "default",
@@ -41,7 +41,7 @@ export function normalizeConfig(raw: unknown, fallbackType?: string): YeelightCa
     entity: stringOrUndefined(input.entity),
     entities: normalizeEntities(input.entities),
     title: stringOrUndefined(input.title),
-    name: stringOrUndefined(input.name),
+    name: normalizeEntityName(input.name),
     icon: stringOrUndefined(input.icon),
     icon_height: stringOrUndefined(input.icon_height),
     color: stringOrUndefined(input.color),
@@ -83,6 +83,31 @@ export function stubConfig(type: string, entity?: string): Record<string, unknow
 
 function stringOrUndefined(value: unknown): string | undefined {
   return typeof value === "string" && value.trim() ? value.trim() : undefined;
+}
+
+function normalizeEntityNamePart(value: unknown): EntityNamePart | undefined {
+  if (!value || typeof value !== "object" || Array.isArray(value)) {
+    return undefined;
+  }
+  const record = value as Record<string, unknown>;
+  const type = stringOrUndefined(record.type);
+  if (!type) {
+    return undefined;
+  }
+  return typeof record.text === "string" ? { type, text: record.text } : { type };
+}
+
+function normalizeEntityName(value: unknown): EntityNameConfig | undefined {
+  if (typeof value === "string") {
+    return stringOrUndefined(value);
+  }
+  if (Array.isArray(value)) {
+    const parts = value
+      .map((item) => (typeof item === "string" ? stringOrUndefined(item) : normalizeEntityNamePart(item)))
+      .filter((item): item is string | EntityNamePart => Boolean(item));
+    return parts.length ? parts : undefined;
+  }
+  return normalizeEntityNamePart(value);
 }
 
 function bool(value: unknown, fallback: boolean): boolean {

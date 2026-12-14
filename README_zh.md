@@ -80,12 +80,12 @@ entities:
 
 可视化编辑器暴露 Home Assistant 原生字段：
 
-- `entity`、`entities`、`title`、`name`、`icon`、`theme`、`columns`
+- `entity`、`entities`、`title`、`name`（支持 HA 结构化 `entity_name`）、`icon`、`icon_height`、`color`、`theme`、`columns`
 - 布局和外观：`layout`、`content_layout`、`appearance`、
-  `fill_container`、`vertical`
+  `fill_container`（YAML 仍向后兼容 `vertical`）
 - 显示控制：`primary_info`、`secondary_info`、`state_content`、
-  `icon_type`、`icon_shape`、`show_entity_picture`、`show_name`、
-  `show_icon`、`show_state`、`hide_state`、`show_controls`、`state_color`
+  `icon_type`、`icon_shape`、`show_name`、`show_state`、`show_controls`、
+  `state_color`（YAML 仍向后兼容 `hide_state`、`show_icon`、`show_entity_picture`）
 - HA 数据：`show_history`（默认 `true`）为数值传感器绘制 recorder 近 24 小时趋势线与最值区间；
   `show_diagnostics`（默认 `true`）控制设备卡是否展示 `entity_category: diagnostic` 的实体
   （无论如何诊断实体都排在主能力之后并带「诊断」标签）
@@ -104,7 +104,8 @@ entities:
 
 卡片只调用 Home Assistant 标准服务：
 
-- `light.turn_on` / `light.turn_off`，实体暴露相关属性时支持亮度百分比和效果选择
+- `light.turn_on` / `light.turn_off`，实体暴露相关属性时支持亮度百分比、色温（`color_temp_kelvin`）、基础彩光（`rgb_color`）和效果选择
+- `homeassistant.turn_on` / `homeassistant.turn_off` / `homeassistant.toggle`（用于 `group` 域实体）
 - `switch.turn_on` / `switch.turn_off`
 - `fan.turn_on` / `fan.turn_off` / `fan.set_percentage`
 - `button.press`
@@ -121,9 +122,9 @@ entities:
 
 ## Yeelight Pro 感知
 
-当 Home Assistant registry API 可用时，卡片会识别 `yeelight_pro` 平台实体
-（或设备 identifiers 使用 `yeelight_pro` 域的实体），显示「Yeelight Pro」徽标并给卡片加品牌标识，
-并可自动聚合同一设备下的 Yeelight Pro 实体，用于房间、多通道、灯带、健康、
+当 Home Assistant registry API 可用时，卡片会识别 `yeelight_pro` 与 `lucore_gateway` 平台实体
+（或设备 identifiers 使用上述域的实体），显示「Yeelight Pro」徽标并给卡片加品牌标识，
+并可自动聚合同一设备下的关联实体，用于房间、多通道、灯带、健康、
 场景、面板和设备摘要；设备卡会列出该设备的全部实体（不限平台）。颜色全部取自主题的
 `--yl-*` 品牌变量（`--yl-accent`、`--yl-warm`、`--yl-surface`、`--yl-border` 等），
 缺失时回落到 Home Assistant 原生 token，因此 `yeelight` / `yeelight pro` 主题无需卡片级覆盖即可换肤。
@@ -142,7 +143,7 @@ npm run test:browser
 真实 Home Assistant 验证：
 
 ```bash
-HA_LIVE_URL=http://localhost:18124/yeelight-cards-live-validation/cards \
+HA_LIVE_URL=http://<your-ha-host>:8123/<dashboard>/<view> \
 HA_LIVE_USERNAME=<username> \
 HA_LIVE_PASSWORD=<password> \
 npm run test:ha-live

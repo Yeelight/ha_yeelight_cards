@@ -1,8 +1,11 @@
 import type { HassEntity, HomeAssistant, NormalizedEntity } from "./types";
 import { localize, stateText } from "./i18n";
+import { deviceForEntity, isYeelightProDevice, isYeelightProEntity, isYeelightProPlatform, normalizeIdentifiers, peekRegistryIndex } from "./registry";
 
 const READ_ONLY_DOMAINS = new Set(["sensor", "binary_sensor", "event"]);
 const ACTION_DOMAINS = new Set(["button", "scene"]);
+const YEELIGHT_KEYWORD_RE = /yeelight|易来|yeelink|lucore/i;
+const YEELIGHT_PLATFORMS = new Set(["yeelight_pro", "lucore_gateway", "yeelight"]);
 
 export function domainOf(entityId: string): string {
   return entityId.split(".", 1)[0] ?? "";
@@ -17,11 +20,14 @@ export function normalizeEntity(hass: HomeAssistant | undefined, entityId: strin
     return undefined;
   }
   const domain = domainOf(entityId);
+  const rawFriendly = typeof stateObj.attributes?.friendly_name === "string" ? stateObj.attributes.friendly_name.trim() : "";
+  const hasFriendlyName = Boolean(rawFriendly && rawFriendly !== entityId);
   return {
     entityId,
     domain,
     state: stateObj.state,
-    name: friendlyName(stateObj),
+    name: rawFriendly || entityId,
+    hasFriendlyName,
     icon: iconFor(stateObj, domain),
     available: hass.connected !== false && stateObj.state !== "unavailable" && (stateObj.state !== "unknown" || ACTION_DOMAINS.has(domain)),
     readOnly: READ_ONLY_DOMAINS.has(domain),
@@ -40,25 +46,64 @@ export function findEntity(hass: HomeAssistant | undefined, domains: string[]): 
   }
   return Object.keys(hass.states)
     .filter((entityId) => domains.includes(domainOf(entityId)))
-    .sort((left, right) => entityRank(hass.states[right]) - entityRank(hass.states[left]) || left.localeCompare(right))
+    .sort((left, right) => entityRank(hass.states[right], hass) - entityRank(hass.states[left], hass) || left.localeCompare(right))
     .at(0);
 }
 
-export function isYeelightLike(entity: NormalizedEntity | undefined): boolean {
+export function isYeelightLike(entity: NormalizedEntity | undefined, hass?: HomeAssistant): boolean {
   if (!entity) {
     return false;
   }
-  const haystack = `${entity.entityId} ${entity.name} ${String(entity.attributes.manufacturer ?? "")} ${String(entity.attributes.model ?? "")}`.toLowerCase();
-  return haystack.includes("yeelight") || haystack.includes("易来");
+  if (hass && matchesRegistryMetadata(hass, entity.entityId)) {
+    return true;
+  }
+  const haystack = `${entity.entityId} ${entity.name} ${String(entity.attributes.manufacturer ?? "")} ${String(entity.attributes.model ?? "")}`;
+  return YEELIGHT_KEYWORD_RE.test(haystack);
 }
 
-export function isYeelightCandidate(stateObj: HassEntity | undefined): boolean {
+export function isYeelightCandidate(stateObj: HassEntity | undefined, hass?: HomeAssistant): boolean {
   if (!stateObj) {
     return false;
   }
+  if (hass && matchesRegistryMetadata(hass, stateObj.entity_id)) {
+    return true;
+  }
   const attrs = stateObj.attributes ?? {};
-  const haystack = `${stateObj.entity_id} ${String(attrs.friendly_name ?? "")} ${String(attrs.manufacturer ?? "")} ${String(attrs.model ?? "")} ${String(attrs.device_class ?? "")}`.toLowerCase();
-  return haystack.includes("yeelight") || haystack.includes("易来") || haystack.includes("yeelink");
+  const haystack = `${stateObj.entity_id} ${String(attrs.friendly_name ?? "")} ${String(attrs.manufacturer ?? "")} ${String(attrs.model ?? "")} ${String(attrs.device_class ?? "")}`;
+  return YEELIGHT_KEYWORD_RE.test(haystack);
+}
+
+function matchesRegistryMetadata(hass: HomeAssistant, entityId: string): boolean {
+  const liveEntity = hass.entities?.[entityId];
+  if (liveEntity) {
+    if (typeof liveEntity.platform === "string" && (YEELIGHT_PLATFORMS.has(liveEntity.platform) || isYeelightProPlatform(liveEntity.platform))) {
+      return true;
+    }
+    const deviceId = typeof liveEntity.device_id === "string" ? liveEntity.device_id : "";
+    const liveDevice = deviceId ? hass.devices?.[deviceId] : undefined;
+    if (liveDevice && matchesDeviceRecord(liveDevice)) {
+      return true;
+    }
+  }
+  const cachedIndex = peekRegistryIndex(hass);
+  if (cachedIndex?.status === "ready") {
+    if (isYeelightProEntity(cachedIndex, entityId)) {
+      return true;
+    }
+    const device = deviceForEntity(cachedIndex, entityId);
+    if (device && (isYeelightProDevice(device) || matchesDeviceRecord(device))) {
+      return true;
+    }
+  }
+  return false;
+}
+
+function matchesDeviceRecord(device: Record<string, unknown>): boolean {
+  const text = `${String(device.manufacturer ?? "")} ${String(device.model ?? "")} ${String(device.name ?? "")}`;
+  if (YEELIGHT_KEYWORD_RE.test(text)) {
+    return true;
+  }
+  return normalizeIdentifiers(device.identifiers).some(([domain]) => YEELIGHT_PLATFORMS.has(domain));
 }
 
 export function stateLabel(entity: NormalizedEntity, hass?: HomeAssistant): string {
@@ -87,14 +132,10 @@ export function stringArrayAttr(attrs: Record<string, unknown>, key: string): st
   return Array.isArray(value) ? value.filter((item): item is string => typeof item === "string") : [];
 }
 
-function entityRank(stateObj: HassEntity): number {
+function entityRank(stateObj: HassEntity, hass?: HomeAssistant): number {
   const available = stateObj.state !== "unavailable" && stateObj.state !== "unknown" ? 10 : 0;
-  const name = `${stateObj.entity_id} ${stateObj.attributes?.friendly_name ?? ""}`.toLowerCase();
-  return available + (name.includes("yeelight") || name.includes("易来") ? 1 : 0);
-}
-
-function friendlyName(stateObj: HassEntity): string {
-  return typeof stateObj.attributes?.friendly_name === "string" && stateObj.attributes.friendly_name.trim() ? stateObj.attributes.friendly_name : stateObj.entity_id;
+  const preferred = isYeelightCandidate(stateObj, hass) ? 1 : 0;
+  return available + preferred;
 }
 
 // HA 原生 device_class → 图标；与 HA domainIcon 的常用子集保持一致，registry/attributes 里有 device_class 就不再落到通用图标。
@@ -142,6 +183,7 @@ function iconFor(stateObj: HassEntity, domain: string): string {
   return (
     {
       light: "mdi:lightbulb",
+      group: "mdi:lightbulb-group",
       switch: "mdi:toggle-switch",
       cover: "mdi:curtains",
       climate: "mdi:thermostat",

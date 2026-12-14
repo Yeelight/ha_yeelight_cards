@@ -18,10 +18,20 @@ export type HistorySeries = {
 
 export type HistoryResult = Map<string, HistorySeries>;
 
-type HistoryResponseRow = { state?: unknown; last_changed?: string; last_updated?: string };
+export type HistoryResponseRow = {
+  s?: unknown;
+  lu?: number;
+  lc?: number;
+  state?: unknown;
+  last_changed?: string;
+  last_updated?: string;
+};
 
 const WINDOW_MS = 24 * 60 * 60 * 1000;
 const CACHE_TTL_MS = 10 * 60 * 1000;
+const FAILURE_TTL_MS = 15 * 1000;
+const MAX_SPARKLINE_POINTS = 120;
+
 type CacheEntry = { expires: number; promise: Promise<HistorySeries | undefined> };
 // 键为 hass.connection（跨 hass 快照稳定）；无 connection 的宿主退化为 hass 对象本身。
 const cache = new WeakMap<object, Map<string, CacheEntry>>();
@@ -30,7 +40,7 @@ export function historyWindow(now: number = Date.now()): { start: number; end: n
   return { start: now - WINDOW_MS, end: now };
 }
 
-/** 批量拉取多个实体的 24 小时序列；同一连接 10 分钟内复用缓存，并发请求共享同一个 Promise。 */
+/** 批量拉取多个实体的 24 小时序列；同一连接 10 分钟内复用缓存，并发请求共享同一个 Promise；失败仅短退避。 */
 export async function loadHistorySeries(hass: HomeAssistant | undefined, entityIds: string[], now: number = Date.now()): Promise<HistoryResult> {
   const result: HistoryResult = new Map();
   if (!hass?.callWS || !entityIds.length) {
@@ -48,8 +58,18 @@ export async function loadHistorySeries(hass: HomeAssistant | undefined, entityI
       const cachedEntry = entries?.get(entityId);
       let promise = cachedEntry && cachedEntry.expires > now ? cachedEntry.promise : undefined;
       if (!promise) {
-        promise = fetchSeries(hass, entityId, window).catch(() => undefined);
-        entries?.set(entityId, { expires: now + CACHE_TTL_MS, promise });
+        const entry: CacheEntry = { expires: Infinity, promise: Promise.resolve(undefined) };
+        entry.promise = fetchSeries(hass, entityId, window)
+          .then((series) => {
+            entry.expires = now + CACHE_TTL_MS;
+            return series;
+          })
+          .catch(() => {
+            entry.expires = now + FAILURE_TTL_MS;
+            return undefined;
+          });
+        entries?.set(entityId, entry);
+        promise = entry.promise;
       }
       const series = await promise;
       if (series) {
@@ -75,17 +95,74 @@ async function fetchSeries(hass: HomeAssistant, entityId: string, window: { star
 }
 
 export function toSeries(entityId: string, rows: HistoryResponseRow[], window: { start: number; end: number }): HistorySeries | undefined {
-  const points: number[] = [];
+  const rawPoints: number[] = [];
+  let min = Number.POSITIVE_INFINITY;
+  let max = Number.NEGATIVE_INFINITY;
   for (const row of rows) {
-    const value = Number(row.state);
-    if ((typeof row.state === "string" || typeof row.state === "number") && row.state !== "unknown" && row.state !== "unavailable" && Number.isFinite(value)) {
-      points.push(value);
+    if (!row || typeof row !== "object") {
+      continue;
     }
+    const raw = row.s !== undefined ? row.s : row.state;
+    const value = parseNumericState(raw);
+    if (value === undefined) {
+      continue;
+    }
+    rawPoints.push(value);
+    if (value < min) min = value;
+    if (value > max) max = value;
   }
-  if (points.length < 2) {
+  if (rawPoints.length < 2) {
     return undefined;
   }
-  return { entityId, points, min: Math.min(...points), max: Math.max(...points), start: window.start, end: window.end };
+  const points = downsamplePoints(rawPoints, MAX_SPARKLINE_POINTS);
+  return { entityId, points, min, max, start: window.start, end: window.end };
+}
+
+function parseNumericState(raw: unknown): number | undefined {
+  if (typeof raw === "number") {
+    return Number.isFinite(raw) ? raw : undefined;
+  }
+  if (typeof raw === "string") {
+    const trimmed = raw.trim();
+    if (!trimmed || trimmed === "unknown" || trimmed === "unavailable") {
+      return undefined;
+    }
+    const value = Number(trimmed);
+    return Number.isFinite(value) ? value : undefined;
+  }
+  return undefined;
+}
+
+/** 保留首尾与每桶极值（min/max 按原顺序）的安全降采样，防止大数组栈溢出与 DOM 过载。 */
+function downsamplePoints(points: number[], maxPoints: number): number[] {
+  if (points.length <= maxPoints) {
+    return points;
+  }
+  const bucketCount = Math.max(1, Math.floor((maxPoints - 2) / 2));
+  const interiorLength = points.length - 2;
+  const result: number[] = [points[0]];
+  for (let b = 0; b < bucketCount; b += 1) {
+    const start = 1 + Math.floor((b * interiorLength) / bucketCount);
+    const end = Math.min(points.length - 1, 1 + Math.floor(((b + 1) * interiorLength) / bucketCount));
+    if (start >= end) {
+      continue;
+    }
+    let minIdx = start;
+    let maxIdx = start;
+    for (let i = start + 1; i < end; i += 1) {
+      if (points[i] < points[minIdx]) minIdx = i;
+      if (points[i] > points[maxIdx]) maxIdx = i;
+    }
+    if (minIdx === maxIdx) {
+      result.push(points[minIdx]);
+    } else if (minIdx < maxIdx) {
+      result.push(points[minIdx], points[maxIdx]);
+    } else {
+      result.push(points[maxIdx], points[minIdx]);
+    }
+  }
+  result.push(points[points.length - 1]);
+  return result;
 }
 
 /** 把序列映射到 viewBox 内的折线路径；全平时取中线，避免除零。 */
@@ -93,8 +170,13 @@ export function sparklinePath(points: number[], width = 100, height = 28, paddin
   if (!points.length) {
     return "";
   }
-  const min = Math.min(...points);
-  const max = Math.max(...points);
+  let min = points[0];
+  let max = points[0];
+  for (let i = 1; i < points.length; i += 1) {
+    const v = points[i];
+    if (v < min) min = v;
+    if (v > max) max = v;
+  }
   const span = max - min;
   const stepX = points.length > 1 ? (width - padding * 2) / (points.length - 1) : 0;
   return points

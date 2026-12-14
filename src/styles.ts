@@ -3,11 +3,17 @@ import { css } from "lit";
 /**
  * 样式约定：
  * - 品牌层只读 `--yl-*`（yeelight / yeelight pro 主题定义），缺失时回落到 HA 原生 token，再回落到字面量。
- * - 不读 HA 已移除的旧变量族（paper / mdc 控件 / 旧版 switch 与 select / state-icon-active），读了也拿不到值。
- * - 把品牌 token 映射到 HA 原生控件变量（`--ha-switch-*`、`--control-slider-*`、`--ha-slider-*`），让原生控件跟随品牌。
+ * - 卡片圆角单一真相源为 `--ha-card-border-radius`（默认 12px），避免与原生卡片/仪表盘割裂。
+ * - 不读 HA 已移除的旧变量族（paper / mdc 控件 / 旧版 switch 与 select / state-icon-active）。
  * - 所有过渡动画在 `prefers-reduced-motion: reduce` 下降级为无动画。
  */
 export const cardStyles = css`
+  *,
+  *::before,
+  *::after {
+    box-sizing: border-box;
+  }
+
   :host {
     display: block;
     container-type: inline-size;
@@ -27,22 +33,14 @@ export const cardStyles = css`
     --yc-good: var(--yl-state-good-color, var(--success-color, #43a047));
     --yc-warn: var(--yl-state-warn-color, var(--warning-color, #ffb300));
     --yc-danger: var(--yl-state-danger-color, var(--error-color, #db4437));
-    --yc-radius: var(--yl-radius-card, var(--ha-card-border-radius, 12px));
+    --yc-radius: var(--ha-card-border-radius, 12px);
     --yc-shadow: var(--yl-card-shadow, none);
     --yc-control-active: var(--yl-control-active-color, var(--yc-accent));
     --yc-control-idle: var(--yl-control-idle-color, color-mix(in srgb, var(--yc-muted) 55%, transparent));
-    /* 品牌琥珀作文字/描边/填充时的安全色：#FFB84D 在白底上只有 1.72、承白字只有 2.20，
-       做不了正文色也做不了选中态填充。直接用 --primary-color —— 六套主题里它已经是对比度
-       审计过的档位（浅色 40 档 #C87E00，深色 60 档 #FFA811），同时满足「白底文字 >= 3」
-       与「承白字 >= 3」。不再引入 --yl-control-ink-color：它今天在六套主题里与 primary-color
-       完全相同，多一个 token 只是多一处要同步的地方。 */
     --yc-ink: var(--primary-color, #c87e00);
     --yc-focus-ring: 0 0 0 2px var(--yc-surface), 0 0 0 4px var(--yc-accent);
 
-    /* 映射到 HA 原生控件 token。
-       选中态填充一律走 --yc-ink 而不是 --yc-control-active：后者是纯装饰琥珀，
-       在浅色主题里既看不清（轨道对卡底 1.72）也托不住白色滑块（1.72）。
-       轨道/滑杆底色沿用 HA 原生派生（跟随主题色阶），不再用 --yc-control-idle 覆盖。 */
+    /* 映射到 HA 原生控件 token */
     --ha-color-fill-primary-normal-resting: var(--yc-ink);
     --ha-color-fill-primary-normal-hover: color-mix(in srgb, var(--yc-ink) 84%, var(--yc-text));
     --ha-color-border-primary-loud: var(--yc-ink);
@@ -57,8 +55,7 @@ export const cardStyles = css`
     --ha-icon-button-size: 44px;
     --ha-button-height: 44px;
 
-    height: 100%;
-    overflow: hidden;
+    display: block;
     border-radius: var(--yc-radius);
     background: var(--yc-surface);
     box-shadow: var(--yc-shadow);
@@ -66,12 +63,23 @@ export const cardStyles = css`
     transition: box-shadow 180ms ease, border-color 180ms ease;
   }
 
+  ha-card.fill {
+    height: 100%;
+  }
+
   .card {
+    position: relative;
+    z-index: 0;
     display: grid;
     gap: 12px;
     min-width: 0;
     padding: 16px;
     border-radius: inherit;
+  }
+
+  .card:focus-visible {
+    outline: 2px solid var(--yc-ink);
+    outline-offset: -2px;
   }
 
   .card.compact {
@@ -81,7 +89,6 @@ export const cardStyles = css`
 
   .card.fill {
     min-height: 100%;
-    box-sizing: border-box;
     grid-template-rows: auto 1fr;
   }
 
@@ -104,9 +111,15 @@ export const cardStyles = css`
     box-shadow: inset 0 0 0 1px var(--yc-border);
   }
 
-  /* Yeelight Pro 品牌实体：角落的暖色光晕，使用主题变量而非硬编码 */
-  .card.pro {
-    background-image: radial-gradient(
+  /* Yeelight Pro 品牌光晕放到独立伪元素，不覆写 filled 渐变，也不污染 plain 外观 */
+  .card.pro:not(.plain)::before {
+    content: "";
+    position: absolute;
+    inset: 0;
+    border-radius: inherit;
+    pointer-events: none;
+    z-index: -1;
+    background: radial-gradient(
       140px 100px at 100% 0%,
       color-mix(in srgb, var(--yc-warm) 16%, transparent),
       transparent 70%
@@ -164,8 +177,6 @@ export const cardStyles = css`
     background: var(--yc-accent-soft);
   }
 
-  /* 灯光卡片开启态走品牌暖色：底色保留暖调琥珀，图标本身必须用 --yc-ink。
-     --yc-warm (#F6A400) 在浅底上只有 1.9，图标会糊成一片。 */
   .card.light .icon.active {
     color: var(--yc-ink);
     background: color-mix(in srgb, var(--yc-warm) 18%, transparent);
@@ -213,7 +224,7 @@ export const cardStyles = css`
 
   .state {
     justify-self: end;
-    max-width: 160px;
+    max-width: 180px;
     font-weight: 600;
     font-variant-numeric: tabular-nums;
   }
@@ -221,12 +232,14 @@ export const cardStyles = css`
   .body {
     display: grid;
     gap: 10px;
+    min-width: 0;
   }
 
   .chips {
     display: flex;
     flex-wrap: wrap;
     gap: 6px;
+    min-width: 0;
   }
 
   .chip {
@@ -255,16 +268,23 @@ export const cardStyles = css`
     letter-spacing: 0.02em;
   }
 
-  .controls,
-  .tiles {
+  .controls {
     display: flex;
     flex-wrap: wrap;
+    align-items: center;
     gap: 8px;
     min-width: 0;
   }
 
-  .controls {
-    align-items: center;
+  .tiles {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 168px), 1fr));
+    gap: 8px;
+    min-width: 0;
+  }
+
+  .tiles.fixed-columns {
+    grid-template-columns: repeat(var(--yc-columns, 2), minmax(0, 1fr));
   }
 
   /* 原生控件 */
@@ -280,7 +300,7 @@ export const cardStyles = css`
   ha-control-slider.control-slider,
   ha-slider.control-slider {
     flex: 1 1 160px;
-    min-width: 140px;
+    min-width: 0;
     --control-slider-thickness: 40px;
   }
 
@@ -294,8 +314,19 @@ export const cardStyles = css`
     display: inline-flex;
     flex-direction: column;
     gap: 2px;
-    min-width: 140px;
+    min-width: 0;
     max-width: 100%;
+  }
+
+  input[type="color"].control-color {
+    width: 44px;
+    height: 44px;
+    min-width: 44px;
+    padding: 4px;
+    border: 1px solid var(--yc-border);
+    border-radius: 12px;
+    background: var(--yc-surface-soft);
+    cursor: pointer;
   }
 
   ha-button.control-action {
@@ -330,7 +361,8 @@ export const cardStyles = css`
   }
 
   button.text:hover,
-  select:hover {
+  select:hover,
+  input[type="color"].control-color:hover {
     border-color: var(--yc-ink);
   }
 
@@ -338,7 +370,8 @@ export const cardStyles = css`
   .tile:focus-visible,
   button.text:focus-visible,
   select:focus-visible,
-  input[type="range"]:focus-visible {
+  input[type="range"]:focus-visible,
+  input[type="color"]:focus-visible {
     outline: 2px solid var(--yc-ink);
     outline-offset: 2px;
   }
@@ -351,22 +384,24 @@ export const cardStyles = css`
   }
 
   select {
-    min-width: 132px;
+    min-width: 0;
     max-width: 100%;
   }
 
   input[type="range"] {
     flex: 1 1 150px;
-    min-width: 140px;
+    min-width: 0;
+    max-width: 100%;
     accent-color: var(--yc-ink);
   }
 
   .tile {
     display: grid;
     grid-template-columns: minmax(0, 1fr);
+    align-content: start;
     gap: 6px;
-    flex: 1 1 150px;
-    min-width: 140px;
+    min-width: 0;
+    max-width: 100%;
     border: 1px solid var(--yc-border);
     border-radius: calc(var(--yc-radius) - 2px);
     padding: 10px;
@@ -386,7 +421,7 @@ export const cardStyles = css`
   }
 
   .tile.unavailable {
-    opacity: 0.6;
+    opacity: 0.68;
   }
 
   .tile.readonly {
@@ -433,14 +468,24 @@ export const cardStyles = css`
     background: var(--yc-danger);
   }
 
+  .tile-role,
   .tag {
     flex: 0 0 auto;
     padding: 0 6px;
     border-radius: 999px;
-    background: color-mix(in srgb, var(--yc-muted) 16%, transparent);
-    color: var(--yc-muted);
     font-size: 11px;
     line-height: 16px;
+  }
+
+  .tile-role {
+    border: 1px solid var(--yc-border);
+    color: var(--yc-muted);
+    max-width: 45%;
+  }
+
+  .tag {
+    background: color-mix(in srgb, var(--yc-muted) 16%, transparent);
+    color: var(--yc-muted);
   }
 
   .tile-state {
@@ -534,11 +579,13 @@ export const cardStyles = css`
     }
 
     .controls,
-    .tiles {
+    .tiles,
+    .tiles.fixed-columns {
       display: grid;
-      grid-template-columns: 1fr;
+      grid-template-columns: minmax(0, 1fr);
     }
 
+    .control-select-fallback,
     input[type="range"],
     ha-control-slider.control-slider,
     ha-selector.control-select,
@@ -546,6 +593,7 @@ export const cardStyles = css`
     select {
       min-width: 0;
       width: 100%;
+      max-width: 100%;
     }
   }
 

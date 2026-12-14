@@ -49,9 +49,20 @@ try {
   await expect(page, () => Array.from(document.querySelectorAll("#cards > *")).every((card) => !/Diagnostics|lighting layers active|Turn on|Turn off|Related HA entities/.test(card.shadowRoot?.textContent ?? "")), true, "no English primary labels");
   await page.setViewportSize({ width: 330, height: 820 });
   await expect(page, () => document.documentElement.scrollWidth - document.documentElement.clientWidth <= 1, true, "no horizontal overflow");
+  await expect(
+    page,
+    () =>
+      Array.from(document.querySelectorAll("#cards > *")).every((el) => {
+        const haCard = el.shadowRoot?.querySelector("ha-card");
+        const card = el.shadowRoot?.querySelector(".card");
+        return Boolean(haCard && card && card.scrollWidth <= haCard.clientWidth + 1);
+      }),
+    true,
+    "no shadow card horizontal overflow"
+  );
   const editor = await page.evaluateHandle(() => window.yeelightHarness.mountEditor());
   await expect(page, (element) => Boolean(element.shadowRoot.querySelector("ha-form")), true, "editor ha-form", editor);
-  await expect(page, (element) => ["实体", "标题", "名称", "图标", "图标高度", "颜色", "主题", "列数", "布局", "内容布局", "隐藏状态", "显示名称", "显示实体图片", "显示控制项", "点击", "图标点击", "长按", "图标长按", "双击", "图标双击"].every((label) => element.shadowRoot.textContent.includes(label)), true, "editor native labels", editor);
+  await expect(page, (element) => ["实体", "标题", "名称", "图标", "图标高度", "颜色", "主题", "列数", "布局", "内容布局", "显示状态", "显示名称", "图标类型", "显示控制项", "点击", "图标点击", "长按", "图标长按", "双击", "图标双击"].every((label) => element.shadowRoot.textContent.includes(label)), true, "editor native labels", editor);
   await page.evaluate((fields) => {
     window.__YEELIGHT_NATIVE_FIELDS__ = fields;
   }, nativeFieldNames());
@@ -97,7 +108,7 @@ function type(path) {
 }
 
 function nativeFieldNames() {
-  return ["entity", "entities", "title", "name", "icon", "icon_height", "color", "theme", "columns", "layout", "content_layout", "vertical", "fill_container", "primary_info", "secondary_info", "state_content", "icon_type", "icon_shape", "show_entity_picture", "show_name", "show_icon", "show_state", "hide_state", "show_controls", "state_color", "appearance", "show_history", "show_diagnostics", "tap_action", "icon_tap_action", "hold_action", "icon_hold_action", "double_tap_action", "icon_double_tap_action"];
+  return ["entity", "entities", "title", "name", "icon", "icon_height", "color", "theme", "columns", "layout", "content_layout", "fill_container", "primary_info", "secondary_info", "state_content", "icon_type", "icon_shape", "show_name", "show_state", "show_controls", "state_color", "appearance", "show_history", "show_diagnostics", "tap_action", "icon_tap_action", "hold_action", "icon_hold_action", "double_tap_action", "icon_double_tap_action"];
 }
 
 function flattenSchema(schema) {

@@ -1,4 +1,4 @@
-import { html, type TemplateResult } from "lit";
+import { html, nothing, type TemplateResult } from "lit";
 import type { HomeAssistant } from "./types";
 
 /**
@@ -60,7 +60,7 @@ export type ToggleOptions = {
   label: string;
   onLabel: string;
   offLabel: string;
-  onChange: (checked: boolean, event: Event) => void;
+  onChange: (checked: boolean, event: Event, rollback: () => void) => void;
 };
 
 export function renderToggle(options: ToggleOptions): TemplateResult {
@@ -70,10 +70,16 @@ export function renderToggle(options: ToggleOptions): TemplateResult {
       .checked=${options.checked}
       .disabled=${options.disabled ?? false}
       aria-label=${options.label}
-      @change=${(event: Event) => options.onChange((event.target as HTMLInputElement).checked, event)}
+      @change=${(event: Event) => {
+        const target = event.target as HTMLElement & { checked: boolean };
+        const prev = options.checked;
+        options.onChange(Boolean(target.checked), event, () => {
+          target.checked = prev;
+        });
+      }}
     ></ha-switch>`;
   }
-  return html`<button class="text control-toggle" type="button" aria-pressed=${options.checked ? "true" : "false"} aria-label=${options.label} ?disabled=${options.disabled} @click=${(event: Event) => options.onChange(!options.checked, event)}>
+  return html`<button class="text control-toggle" type="button" aria-pressed=${options.checked ? "true" : "false"} aria-label=${options.label} ?disabled=${options.disabled} @click=${(event: Event) => options.onChange(!options.checked, event, () => undefined)}>
     ${options.checked ? options.offLabel : options.onLabel}
   </button>`;
 }
@@ -85,24 +91,36 @@ export type SliderOptions = {
   value: number;
   label: string;
   disabled?: boolean;
-  onChange: (value: number, event: Event) => void;
+  onChange: (value: number, event: Event, rollback: () => void) => void;
 };
 
 export function renderSlider(options: SliderOptions): TemplateResult {
   if (options.max <= options.min) {
     return html``;
   }
+  const step = Number.isFinite(options.step) && options.step > 0 ? options.step : 1;
   if (hasHaElement("ha-control-slider")) {
     return html`<ha-control-slider
       class="control-slider"
       mode="start"
       .min=${options.min}
       .max=${options.max}
-      .step=${options.step}
+      .step=${step}
       .value=${options.value}
       .disabled=${options.disabled ?? false}
       aria-label=${options.label}
-      @value-changed=${(event: CustomEvent<unknown>) => options.onChange(Number((event.detail as { value?: unknown })?.value), event)}
+      @value-changed=${(event: CustomEvent<unknown>) => {
+        const raw = (event.detail as { value?: unknown })?.value;
+        const next = Number(raw);
+        if (raw === "" || raw === null || raw === undefined || !Number.isFinite(next)) {
+          return;
+        }
+        const target = event.target as HTMLElement & { value?: number };
+        const prev = options.value;
+        options.onChange(next, event, () => {
+          target.value = prev;
+        });
+      }}
     ></ha-control-slider>`;
   }
   return html`<input
@@ -110,11 +128,23 @@ export function renderSlider(options: SliderOptions): TemplateResult {
     type="range"
     min=${options.min}
     max=${options.max}
-    step=${options.step}
+    step=${step}
     .value=${String(options.value)}
     aria-label=${options.label}
     ?disabled=${options.disabled}
-    @change=${(event: Event) => options.onChange(Number((event.target as HTMLInputElement).value), event)}
+    @change=${(event: Event) => {
+      const target = event.target as HTMLInputElement;
+      const raw = target.value.trim();
+      const next = Number(raw);
+      if (!raw || !Number.isFinite(next)) {
+        target.value = String(options.value);
+        return;
+      }
+      const prev = options.value;
+      options.onChange(next, event, () => {
+        target.value = String(prev);
+      });
+    }}
   />`;
 }
 
@@ -123,41 +153,100 @@ export type SelectOptions = {
   label: string;
   options: string[];
   value: string;
+  placeholder?: string;
   disabled?: boolean;
-  onChange: (value: string, event: Event) => void;
+  onChange: (value: string, event: Event, rollback: () => void) => void;
 };
 
 export function renderSelect(options: SelectOptions): TemplateResult {
   if (!options.options.length) {
     return html``;
   }
+  const hasValidValue = Boolean(options.value && options.options.includes(options.value));
+  const currentValue = hasValidValue ? options.value : "";
   if (hasHaElement("ha-selector")) {
     return html`<ha-selector
       class="control-select"
       .hass=${options.hass}
       .selector=${{ select: { options: options.options, mode: "dropdown" } }}
-      .value=${options.value}
+      .value=${currentValue || undefined}
       .label=${options.label}
       .disabled=${options.disabled ?? false}
-      @value-changed=${(event: CustomEvent<unknown>) => options.onChange(String((event.detail as { value?: unknown })?.value ?? ""), event)}
+      @value-changed=${(event: CustomEvent<unknown>) => {
+        const next = String((event.detail as { value?: unknown })?.value ?? "").trim();
+        if (!next) {
+          return;
+        }
+        const target = event.target as HTMLElement & { value?: unknown };
+        const prev = currentValue || undefined;
+        options.onChange(next, event, () => {
+          target.value = prev;
+        });
+      }}
     ></ha-selector>`;
   }
   return html`<label class="control-select-fallback">
     <span class="subtitle">${options.label}</span>
-    <select aria-label=${options.label} ?disabled=${options.disabled} @change=${(event: Event) => options.onChange((event.target as HTMLSelectElement).value, event)}>
-      ${options.options.map((option) => html`<option value=${option} ?selected=${option === options.value}>${option}</option>`)}
+    <select
+      aria-label=${options.label}
+      .value=${currentValue}
+      ?disabled=${options.disabled}
+      @change=${(event: Event) => {
+        const target = event.target as HTMLSelectElement;
+        const next = target.value.trim();
+        if (!next) {
+          return;
+        }
+        const prev = currentValue;
+        options.onChange(next, event, () => {
+          target.value = prev;
+        });
+      }}
+    >
+      ${!hasValidValue && options.placeholder ? html`<option value="" disabled ?selected=${!hasValidValue}>${options.placeholder}</option>` : nothing}
+      ${options.options.map((option) => html`<option value=${option} ?selected=${option === currentValue}>${option}</option>`)}
     </select>
   </label>`;
 }
 
+export type ColorPickerOptions = {
+  value: string;
+  label: string;
+  disabled?: boolean;
+  onChange: (hex: string, event: Event, rollback: () => void) => void;
+};
+
+export function renderColorPicker(options: ColorPickerOptions): TemplateResult {
+  return html`<input
+    class="control-color"
+    type="color"
+    .value=${options.value}
+    aria-label=${options.label}
+    title=${options.label}
+    ?disabled=${options.disabled}
+    @change=${(event: Event) => {
+      const target = event.target as HTMLInputElement;
+      const next = target.value;
+      if (!/^#[0-9a-f]{6}$/i.test(next)) {
+        return;
+      }
+      const prev = options.value;
+      options.onChange(next, event, () => {
+        target.value = prev;
+      });
+    }}
+  />`;
+}
+
 export type ActionButtonOptions = {
   label: string;
+  disabled?: boolean;
   onClick: (event: Event) => void;
 };
 
 export function renderActionButton(options: ActionButtonOptions): TemplateResult {
   if (hasHaElement("ha-button")) {
-    return html`<ha-button class="control-action" size="small" variant="brand" appearance="filled" @click=${options.onClick}>${options.label}</ha-button>`;
+    return html`<ha-button class="control-action" size="small" variant="brand" appearance="filled" ?disabled=${options.disabled} @click=${options.onClick}>${options.label}</ha-button>`;
   }
-  return html`<button class="text control-action" type="button" @click=${options.onClick}>${options.label}</button>`;
+  return html`<button class="text control-action" type="button" ?disabled=${options.disabled} @click=${options.onClick}>${options.label}</button>`;
 }

@@ -16,6 +16,9 @@ export type LovelaceActionConfig = {
   confirmation?: boolean | { text?: string; exclusions?: Record<string, unknown> };
 };
 
+export type EntityNamePart = { type: string; text?: string };
+export type EntityNameConfig = string | EntityNamePart | Array<string | EntityNamePart>;
+
 export type SecondaryInfo = "state" | "entity-id" | "last-changed" | "area" | "none";
 export type StateContent = "state" | "last-changed" | "last-updated" | "brightness" | "color-temp" | "effect";
 
@@ -24,7 +27,7 @@ export type YeelightCardConfig = {
   entity?: string;
   entities?: Array<string | { entity: string; name?: string }>;
   title?: string;
-  name?: string;
+  name?: EntityNameConfig;
   icon?: string;
   icon_height?: string;
   color?: string;
@@ -66,16 +69,37 @@ export type HassEntity = {
   last_updated?: string;
 };
 
+export type HassThemeDefinition = Record<string, unknown> & {
+  modes?: {
+    light?: Record<string, string>;
+    dark?: Record<string, string>;
+  };
+};
+
+export type HassThemes = {
+  default_theme?: string;
+  default_dark_theme?: string;
+  darkMode?: boolean;
+  themes?: Record<string, HassThemeDefinition>;
+};
+
 export type HomeAssistant = {
   states: Record<string, HassEntity>;
   connected?: boolean;
   locale?: { language?: string };
+  themes?: HassThemes;
+  /** HA 前端同步的实时注册表字典（普通成员亦可读取）。 */
+  entities?: Record<string, Record<string, unknown>>;
+  devices?: Record<string, Record<string, unknown>>;
+  areas?: Record<string, Record<string, unknown>>;
   /** HA 的长连接对象：跨 hass 快照稳定，用作注册表/历史缓存的键，避免每次状态更新都重新拉取。 */
   connection?: object;
-  callService: (domain: string, service: string, data?: Record<string, unknown>) => Promise<unknown>;
+  callService: (domain: string, service: string, data?: Record<string, unknown>, target?: Record<string, unknown>) => Promise<unknown>;
   callWS?: <T = unknown>(message: Record<string, unknown>) => Promise<T>;
   /** HA ≥ 2023.4 提供：按 locale 与 device_class 格式化实体状态。 */
   formatEntityState?: (stateObj: HassEntity, state?: string) => string;
+  /** HA ≥ 2025 提供：按 entity_name 结构化配置格式化实体名称。 */
+  formatEntityName?: (stateObj: HassEntity, nameConfig: EntityNameConfig) => string;
 };
 
 export type CardDefinition = {
@@ -88,6 +112,7 @@ export type CardDefinition = {
   descriptionKey: string;
   icon: string;
   domains: string[];
+  relatedDomains: string[];
   semantic: "light" | "room" | "scene" | "strip" | "health" | "channel" | "panel" | "device";
   label: string;
   labelKey: string;
@@ -98,6 +123,7 @@ export type NormalizedEntity = {
   domain: string;
   state: string;
   name: string;
+  hasFriendlyName?: boolean;
   icon: string;
   available: boolean;
   readOnly: boolean;

@@ -149,7 +149,7 @@ describe("card rendering", () => {
 
     const registry: RegistryFixture = { entities: [{ entity_id: "light.main", platform: "hue" }], messages: [] };
     const plain = mount("yeelight-channel-card", { entity: "light.main" }, hass({ "light.main": entity("light.main", "on", { friendly_name: "主灯" }) }, [], registry));
-    await waitFor(plain, () => registry.messages?.some((message) => message.type === "entity_registry/list"));
+    await waitFor(plain, () => registry.messages?.some((message) => message.type === "config/entity_registry/list"));
     await settle(plain);
     expect(plain.shadowRoot?.querySelector(".card")?.classList.contains("pro")).toBe(false);
     expect(plain.shadowRoot?.querySelector(".chip.brand")).toBeNull();

@@ -57,7 +57,7 @@ describe("editor", () => {
     expect(schemas).toEqual(
       expect.arrayContaining([
         expect.objectContaining({ name: "entity", selector: { entity: { domain: ["light"] } } }),
-        expect.objectContaining({ name: "entities", selector: { entity: { domain: ["light"], multiple: true } } }),
+        expect.objectContaining({ name: "entities", selector: { entity: { domain: ["light", "select", "switch", "number", "sensor"], multiple: true } } }),
         expect.objectContaining({ name: "name", selector: { entity_name: {} }, context: { entity: "entity" } }),
         expect.objectContaining({ name: "title", selector: { text: {} } }),
         expect.objectContaining({ name: "icon", selector: { icon: {} }, context: { icon_entity: "entity" } }),
@@ -67,18 +67,14 @@ describe("editor", () => {
         expect.objectContaining({ name: "columns", selector: expect.objectContaining({ number: expect.any(Object) }) }),
         expect.objectContaining({ name: "layout", selector: expect.objectContaining({ select: expect.any(Object) }) }),
         expect.objectContaining({ name: "content_layout", selector: expect.objectContaining({ select: expect.any(Object) }) }),
-        expect.objectContaining({ name: "vertical", selector: { boolean: {} } }),
         expect.objectContaining({ name: "fill_container", selector: { boolean: {} } }),
         expect.objectContaining({ name: "primary_info", selector: expect.objectContaining({ select: expect.any(Object) }) }),
         expect.objectContaining({ name: "secondary_info", selector: expect.objectContaining({ select: expect.any(Object) }) }),
         expect.objectContaining({ name: "state_content", selector: expect.objectContaining({ select: expect.any(Object) }) }),
         expect.objectContaining({ name: "icon_type", selector: expect.objectContaining({ select: expect.any(Object) }) }),
         expect.objectContaining({ name: "icon_shape", selector: expect.objectContaining({ select: expect.any(Object) }) }),
-        expect.objectContaining({ name: "show_entity_picture", selector: { boolean: {} } }),
         expect.objectContaining({ name: "show_name", selector: { boolean: {} } }),
-        expect.objectContaining({ name: "show_icon", selector: { boolean: {} } }),
         expect.objectContaining({ name: "show_state", selector: { boolean: {} } }),
-        expect.objectContaining({ name: "hide_state", selector: { boolean: {} } }),
         expect.objectContaining({ name: "show_controls", selector: { boolean: {} } }),
         expect.objectContaining({ name: "state_color", selector: { boolean: {} } }),
         expect.objectContaining({ name: "appearance", selector: expect.objectContaining({ select: expect.any(Object) }) }),
@@ -90,7 +86,7 @@ describe("editor", () => {
         expect.objectContaining({ name: "icon_double_tap_action", selector: expect.objectContaining({ ui_action: expect.any(Object) }) })
       ])
     );
-    expect(schemas.map((item) => item.name)).not.toEqual(expect.arrayContaining(["features", "grid_options", "visibility", "related_entities", "prefer_yeelight", "show_brand"]));
+    expect(schemas.map((item) => item.name)).not.toEqual(expect.arrayContaining(["features", "grid_options", "visibility", "related_entities", "prefer_yeelight", "show_brand", "hide_state", "vertical", "show_icon", "show_entity_picture", "show_diagnostics"]));
     expect(schemas.some((item) => JSON.stringify(item.selector) === JSON.stringify({ object: {} }))).toBe(false);
     expect(editor.shadowRoot?.querySelectorAll("input,select,textarea")).toHaveLength(0);
   });
@@ -175,7 +171,7 @@ describe("editor", () => {
         expect(text).not.toContain("自动关联");
         expect(text).not.toContain("Yeelight 体验增强");
         expect(editor.shadowRoot?.querySelector("ha-form")).toBeTruthy();
-        expect(flattenSchemas(editor).map((item) => item.name)).toEqual(expect.arrayContaining(nativeFieldNames()));
+        expect(flattenSchemas(editor).map((item) => item.name)).toEqual(expect.arrayContaining(nativeFieldNames(definition.kind)));
         expect(flattenSchemas(editor).some((item) => JSON.stringify(item.selector).includes("textarea"))).toBe(false);
         editor.remove();
       }
@@ -249,6 +245,6 @@ function flatten(schema: Array<Record<string, unknown>>): Array<Record<string, u
   return schema.flatMap((item) => (Array.isArray(item.schema) ? flatten(item.schema as Array<Record<string, unknown>>) : [item]));
 }
 
-function nativeFieldNames(): string[] {
-  return ["entity", "entities", "title", "name", "icon", "icon_height", "color", "theme", "columns", "layout", "content_layout", "vertical", "fill_container", "primary_info", "secondary_info", "state_content", "icon_type", "icon_shape", "show_entity_picture", "show_name", "show_icon", "show_state", "hide_state", "show_controls", "state_color", "appearance", "show_history", "show_diagnostics", "tap_action", "icon_tap_action", "hold_action", "icon_hold_action", "double_tap_action", "icon_double_tap_action"];
+function nativeFieldNames(kind?: string): string[] {
+  return ["entity", "entities", "title", "name", "icon", "icon_height", "color", "theme", "columns", "layout", "content_layout", "fill_container", "primary_info", "secondary_info", "state_content", "icon_type", "icon_shape", "show_name", "show_state", "show_controls", "state_color", "appearance", "show_history", ...(kind === "device" ? ["show_diagnostics"] : []), "tap_action", "icon_tap_action", "hold_action", "icon_hold_action", "double_tap_action", "icon_double_tap_action"];
 }

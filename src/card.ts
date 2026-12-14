@@ -1,16 +1,17 @@
 import { LitElement, html, nothing, type PropertyValueMap, type TemplateResult } from "lit";
 import { cardStyles } from "./styles";
-import { executeDomainAction, fireMoreInfo, runLovelaceAction } from "./actions";
+import { executeDomainAction, fireMoreInfo, resolvedActionName, runLovelaceAction } from "./actions";
 import { CARD_BY_KIND } from "./cards/definitions";
 import { normalizeConfig, stubConfig } from "./config";
 import { domainText, localize, relativeTime } from "./i18n";
 import { findEntity, normalizeEntity, numberAttr, stateLabel, stringArrayAttr } from "./entity";
-import { experienceLabel, healthLabel, relatedRank, supportsRelatedKind, tileStateLabel } from "./experience";
+import { relatedRank, resolveTileHeading, supportsRelatedKind, tileStateLabel } from "./experience";
 import { createEditorElement } from "./editor-element";
-import { gridOptions, iconStyle } from "./layout";
+import { gridOptions, iconStyle, resolveAccentColor } from "./layout";
 import {
   areaNameForEntity,
   categoryRank,
+  deviceForEntity,
   deviceModel,
   entityCategory,
   isHiddenEntity,
@@ -22,11 +23,15 @@ import {
   type RegistryIndex
 } from "./registry";
 import { historyRangeLabel, loadHistorySeries, renderSparkline, type HistoryResult, type HistorySeries } from "./history";
-import { isNativeControlEvent, renderActionButton, renderSelect, renderSlider, renderToggle } from "./controls";
-import type { CardDefinition, CardKind, HomeAssistant, NormalizedEntity, StateContent, YeelightCardConfig } from "./types";
+import { isNativeControlEvent, renderActionButton, renderColorPicker, renderSelect, renderSlider, renderToggle } from "./controls";
+import type { CardDefinition, CardKind, EntityNameConfig, HomeAssistant, NormalizedEntity, StateContent, YeelightCardConfig } from "./types";
 
 const HISTORY_REFRESH_MS = 15 * 60 * 1000;
 const BRIGHTNESS_COLOR_MODES = new Set(["brightness", "color_temp", "ct", "hs", "xy", "rgb", "rgbw", "rgbww"]);
+const COLOR_TEMP_MODES = new Set(["color_temp", "ct"]);
+const COLOR_MODES = new Set(["hs", "xy", "rgb", "rgbw", "rgbww"]);
+const DANGER_HEALTH_CLASSES = new Set(["problem", "tamper", "smoke", "gas", "carbon_monoxide", "moisture", "safety"]);
+const WARN_HEALTH_CLASSES = new Set(["battery", "update", "heat", "cold", "vibration"]);
 
 export function createCardClass(kind: CardKind): typeof YeelightBaseCard {
   const definition = CARD_BY_KIND[kind];
@@ -54,9 +59,20 @@ export class YeelightBaseCard extends LitElement {
   private historyKey = "";
   private historyTimer?: number;
   private tapTimer?: number;
+  private iconTapTimer?: number;
+  private inFlight = new Set<string>();
+  private appliedCardProps = new Set<string>();
 
   setConfig(config: unknown): void {
     this.config = normalizeConfig(config, this.definition.type);
+    this.error = "";
+    this.clearTapTimer();
+    this.clearIconTapTimer();
+    this.clearHistoryTimer();
+    this.historyKey = "";
+    this.history = new Map();
+    this.inFlight.clear();
+    this.requestUpdate();
   }
 
   set hass(value: HomeAssistant | undefined) {
@@ -74,24 +90,31 @@ export class YeelightBaseCard extends LitElement {
   override connectedCallback(): void {
     super.connectedCallback();
     this.loadRegistry();
+    if (this.config && this._hass) {
+      this.scheduleHistory();
+      this.requestUpdate();
+    }
   }
 
   override disconnectedCallback(): void {
     super.disconnectedCallback();
     this.clearTapTimer();
+    this.clearIconTapTimer();
     this.clearHistoryTimer();
+    this.historyKey = "";
   }
 
   getCardSize(): number {
     return this.definition.kind === "device" ? 3 : 2;
   }
 
-  getGridOptions(): Record<string, number> {
+  getGridOptions(): Record<string, number | "auto"> {
     return gridOptions(this.definition.kind, this.config);
   }
 
   protected override updated(changed: PropertyValueMap<this> | Map<PropertyKey, unknown>): void {
     super.updated(changed);
+    this.applyCardThemeAndColor();
     this.scheduleHistory();
   }
 
@@ -106,6 +129,8 @@ export class YeelightBaseCard extends LitElement {
     }
     const pro = isYeelightProEntity(this.registryIndex, entity.entityId);
     const active = entity.state === "on" || entity.state === "open" || entity.domain === "scene";
+    const fill = config.fill_container || typeof config.grid_options?.rows === "number";
+    const surfaceInteractive = resolvedActionName(config, "tap") !== "none";
     const classes = [
       "card",
       config.layout === "compact" ? "compact" : "",
@@ -114,17 +139,19 @@ export class YeelightBaseCard extends LitElement {
       config.appearance,
       entity.domain === "light" ? "light" : "",
       pro ? "pro" : "",
-      config.fill_container ? "fill" : ""
+      fill ? "fill" : ""
     ]
       .filter(Boolean)
       .join(" ");
     return html`
-      <ha-card .header=${config.title || nothing} .theme=${config.theme || nothing}>
+      <ha-card class=${fill ? "fill" : ""} .header=${config.title || nothing} .theme=${config.theme || nothing}>
         <div
           class=${classes}
+          tabindex=${surfaceInteractive ? "0" : nothing}
           @click=${(event: MouseEvent) => this.onSurfaceClick(event, entity)}
           @dblclick=${(event: MouseEvent) => this.onSurfaceDoubleClick(event, entity)}
           @contextmenu=${(event: MouseEvent) => this.onSurfaceHold(event, entity)}
+          @keydown=${(event: KeyboardEvent) => this.onSurfaceKey(event, entity)}
         >
           ${this.renderHeader(config, entity, active)}
           <div class="body">
@@ -140,13 +167,57 @@ export class YeelightBaseCard extends LitElement {
     `;
   }
 
+  private applyCardThemeAndColor(): void {
+    const haCard = this.shadowRoot?.querySelector("ha-card") as HTMLElement | null;
+    if (!haCard) {
+      return;
+    }
+    const nextProps = new Map<string, string>();
+    const themeName = this.config?.theme;
+    if (themeName && themeName !== "default" && this.hass?.themes?.themes?.[themeName]) {
+      const themeDef = this.hass.themes.themes[themeName];
+      for (const [key, value] of Object.entries(themeDef)) {
+        if (key !== "modes" && typeof value === "string") {
+          nextProps.set(`--${key}`, value);
+        }
+      }
+      const modeKey = this.hass.themes.darkMode ? "dark" : "light";
+      const modeVars = themeDef.modes?.[modeKey];
+      if (modeVars && typeof modeVars === "object") {
+        for (const [key, value] of Object.entries(modeVars)) {
+          if (typeof value === "string") {
+            nextProps.set(`--${key}`, value);
+          }
+        }
+      }
+    }
+    const accent = resolveAccentColor(this.config?.color);
+    if (accent) {
+      nextProps.set("--yc-accent", accent);
+      nextProps.set("--yc-ink", accent);
+    }
+    for (const prevProp of this.appliedCardProps) {
+      if (!nextProps.has(prevProp)) {
+        haCard.style.removeProperty(prevProp);
+      }
+    }
+    for (const [prop, value] of nextProps) {
+      haCard.style.setProperty(prop, value);
+    }
+    this.appliedCardProps = new Set(nextProps.keys());
+  }
+
   private renderHeader(config: YeelightCardConfig, entity: NormalizedEntity, active: boolean): TemplateResult {
-    const title = config.name || (config.primary_info === "state" ? this.stateText(config, entity) : entity.name);
-    const subtitle = this.subtitleText(config, entity);
+    const configuredName = resolveConfiguredName(this.hass, this.registryIndex, entity, config.name);
+    const rightStateVisible = config.show_state && !config.hide_state;
+    const rightStateText = rightStateVisible ? this.stateText(config, entity) : "";
+    const title = configuredName || (config.primary_info === "state" ? this.stateText(config, entity) : entity.name);
+    const subtitle = this.subtitleText(config, entity, rightStateText);
     return html`
       <div class="header">
         ${config.show_icon && config.icon_type !== "none"
           ? html`<button
+              type="button"
               class=${`icon ${config.icon_shape} ${active && config.state_color ? "active" : ""}`}
               style=${iconStyle(config)}
               aria-label=${localize(this.hass, "a11y.more_info")}
@@ -161,7 +232,7 @@ export class YeelightBaseCard extends LitElement {
           ${config.show_name ? html`<div class="title">${title}</div>` : nothing}
           ${subtitle ? html`<div class="subtitle">${subtitle}</div>` : nothing}
         </div>
-        ${config.show_state && !config.hide_state ? html`<div class="state">${this.stateText(config, entity)}</div>` : nothing}
+        ${rightStateVisible ? html`<div class="state">${rightStateText}</div>` : nothing}
       </div>
     `;
   }
@@ -174,18 +245,29 @@ export class YeelightBaseCard extends LitElement {
     return html`<ha-icon .icon=${config.icon || entity.icon}></ha-icon>`;
   }
 
-  private subtitleText(config: YeelightCardConfig, entity: NormalizedEntity): string {
+  private subtitleText(config: YeelightCardConfig, entity: NormalizedEntity, rightStateText: string): string {
+    const primaryShowsState = !config.name && config.show_name && config.primary_info === "state";
+    const fallbackState = () => {
+      const label = stateLabel(entity, this.hass);
+      if (primaryShowsState) {
+        return "";
+      }
+      if (rightStateText && (rightStateText === label || !config.state_content?.length)) {
+        return "";
+      }
+      return label;
+    };
     switch (config.secondary_info) {
       case "entity-id":
         return entity.entityId;
       case "last-changed":
         return relativeTime(this.hass, entity.lastChanged);
       case "area":
-        return areaNameForEntity(this.registryIndex, entity.entityId) ?? stateLabel(entity, this.hass);
+        return areaNameForEntity(this.registryIndex, entity.entityId) ?? fallbackState();
       case "none":
         return "";
       default:
-        return stateLabel(entity, this.hass);
+        return fallbackState();
     }
   }
 
@@ -232,7 +314,7 @@ export class YeelightBaseCard extends LitElement {
     }
     if (this.definition.kind === "room") {
       const related = this.relatedEntities(config, entity);
-      const lights = [entity, ...related].filter((item) => item.domain === "light");
+      const lights = [entity, ...related].filter((item) => item.domain === "light" || item.domain === "group");
       const active = lights.filter((item) => item.state === "on").length;
       return html`<div class="subtitle">${localize(this.hass, "summary.room.layers", { active, total: lights.length || 1 })}</div>`;
     }
@@ -260,6 +342,7 @@ export class YeelightBaseCard extends LitElement {
       case "light":
         return html`<div class="controls">${this.renderToggleControl(entity)}${this.renderLightControls(entity)}</div>`;
       case "switch":
+      case "group":
         return html`<div class="controls">${this.renderToggleControl(entity)}</div>`;
       case "fan":
         return html`<div class="controls">
@@ -270,7 +353,7 @@ export class YeelightBaseCard extends LitElement {
             step: 1,
             value: Number(entity.attributes.percentage ?? 0),
             label: localize(this.hass, "a11y.percentage_of", { entity: entity.name }),
-            onChange: (value, event) => void this.run(event, entityId, "percentage", value)
+            onChange: (value, event, rollback) => void this.run(event, entityId, "percentage", value, rollback)
           })}
         </div>`;
       case "button":
@@ -292,7 +375,7 @@ export class YeelightBaseCard extends LitElement {
       label: localize(this.hass, "a11y.toggle_entity", { entity: entity.name }),
       onLabel: localize(this.hass, "action.turn_on"),
       offLabel: localize(this.hass, "action.turn_off"),
-      onChange: (checked, event) => void this.run(event, entity.entityId, checked ? "turn_on" : "turn_off")
+      onChange: (checked, event, rollback) => void this.run(event, entity.entityId, checked ? "turn_on" : "turn_off", undefined, rollback)
     });
   }
 
@@ -300,6 +383,9 @@ export class YeelightBaseCard extends LitElement {
     const brightness = numberAttr(entity.attributes, "brightness");
     const value = entity.state === "on" && brightness !== undefined ? Math.round((brightness / 255) * 100) : 0;
     const effectList = stringArrayAttr(entity.attributes, "effect_list");
+    const currentEffect = typeof entity.attributes.effect === "string" ? entity.attributes.effect : "";
+    const colorTemp = supportsColorTemp(entity) ? colorTempBounds(entity) : undefined;
+    const colorHex = supportsColor(entity) ? rgbHexFromAttributes(entity.attributes) : undefined;
     return html`
       ${supportsBrightness(entity)
         ? renderSlider({
@@ -308,10 +394,27 @@ export class YeelightBaseCard extends LitElement {
             step: 1,
             value,
             label: localize(this.hass, "a11y.brightness_of", { entity: entity.name }),
-            onChange: (next, event) => void this.run(event, entity.entityId, next <= 0 ? "turn_off" : "brightness", next)
+            onChange: (next, event, rollback) => void this.run(event, entity.entityId, next <= 0 ? "turn_off" : "brightness", next, rollback)
           })
         : nothing}
-      ${this.renderOptionSelect(localize(this.hass, "control.effect"), entity, "effect", effectList, typeof entity.attributes.effect === "string" ? entity.attributes.effect : "")}
+      ${colorTemp
+        ? renderSlider({
+            min: colorTemp.min,
+            max: colorTemp.max,
+            step: 100,
+            value: colorTemp.value,
+            label: localize(this.hass, "a11y.color_temp_of", { entity: entity.name }),
+            onChange: (next, event, rollback) => void this.run(event, entity.entityId, "color_temp", next, rollback)
+          })
+        : nothing}
+      ${colorHex
+        ? renderColorPicker({
+            value: colorHex,
+            label: localize(this.hass, "a11y.color_of", { entity: entity.name }),
+            onChange: (next, event, rollback) => void this.run(event, entity.entityId, "rgb_color", next, rollback)
+          })
+        : nothing}
+      ${this.renderOptionSelect(localize(this.hass, "control.effect"), entity, "effect", effectList, currentEffect)}
     `;
   }
 
@@ -320,15 +423,17 @@ export class YeelightBaseCard extends LitElement {
       hass: this.hass,
       label,
       options,
-      value: options.includes(value) ? value : options[0],
-      onChange: (next, event) => void this.run(event, entity.entityId, action, next)
+      value: options.includes(value) ? value : "",
+      placeholder: localize(this.hass, "control.select_placeholder"),
+      onChange: (next, event, rollback) => void this.run(event, entity.entityId, action, next, rollback)
     });
   }
 
   private renderNumber(entity: NormalizedEntity): TemplateResult {
     const min = numberAttr(entity.attributes, "min") ?? 0;
     const max = numberAttr(entity.attributes, "max") ?? 100;
-    const step = numberAttr(entity.attributes, "step") ?? 1;
+    const rawStep = numberAttr(entity.attributes, "step");
+    const step = rawStep !== undefined && rawStep > 0 ? rawStep : 1;
     const current = Number(entity.state);
     return html`<div class="controls">
       ${renderSlider({
@@ -337,7 +442,7 @@ export class YeelightBaseCard extends LitElement {
         step,
         value: Number.isFinite(current) ? current : min,
         label: localize(this.hass, "a11y.value_of", { entity: entity.name }),
-        onChange: (value, event) => void this.run(event, entity.entityId, "number", value)
+        onChange: (value, event, rollback) => void this.run(event, entity.entityId, "number", value, rollback)
       })}
       <span class="value">${stateLabel(entity, this.hass)}</span>
     </div>`;
@@ -348,26 +453,32 @@ export class YeelightBaseCard extends LitElement {
     if (!entities.length) {
       return this.renderEmptyExperience(config, main);
     }
-    return html`<div class="tiles">${entities.map((item) => this.renderTile(config, item))}</div>`;
+    const configuredNames = configuredEntityNames(config);
+    const cols = config.columns ? Math.max(1, Math.min(6, Math.round(config.columns))) : undefined;
+    return html`<div class=${cols ? "tiles fixed-columns" : "tiles"} style=${cols ? `--yc-columns:${cols}` : ""}>
+      ${entities.map((item) => this.renderTile(config, item, configuredNames.get(item.entityId)))}
+    </div>`;
   }
 
-  private renderTile(config: YeelightCardConfig, entity: NormalizedEntity): TemplateResult {
+  private renderTile(config: YeelightCardConfig, entity: NormalizedEntity, customName?: string): TemplateResult {
     const health = this.definition.kind === "health";
     const category = entityCategory(this.registryIndex, entity.entityId);
     const state = tileStateLabel(entity, this.hass);
     const series = config.show_history ? this.history.get(entity.entityId) : undefined;
+    const heading = resolveTileHeading(this.hass, entity, this.definition.kind, customName);
     return html`
       <div
         class=${`tile ${entity.available ? "" : "unavailable"} ${entity.readOnly ? "readonly" : ""}`}
         role="button"
         tabindex="0"
-        aria-label=${localize(this.hass, "a11y.open_entity", { entity: `${entity.name} ${state}` })}
+        aria-label=${localize(this.hass, "a11y.open_entity", { entity: `${heading.title} ${state}` })}
         @click=${(event: MouseEvent) => this.onTileActivate(event, entity)}
         @keydown=${(event: KeyboardEvent) => this.onTileKey(event, entity)}
       >
         <div class="tile-head">
           ${health ? html`<span class=${`dot ${healthTone(entity)}`} aria-hidden="true"></span>` : nothing}
-          <strong>${health ? healthLabel(this.hass, entity) : experienceLabel(this.hass, entity)}</strong>
+          <strong>${heading.title}</strong>
+          ${heading.role ? html`<span class="tile-role">${heading.role}</span>` : nothing}
           ${category ? html`<span class="tag">${localize(this.hass, `category.${category}`)}</span>` : nothing}
         </div>
         <span class="tile-state">${state}</span>
@@ -402,7 +513,8 @@ export class YeelightBaseCard extends LitElement {
           : this.definition.kind === "strip"
             ? localize(this.hass, "summary.strip.empty")
             : localize(this.hass, "summary.device.empty");
-    return html`<div class="empty-line">${message}${isYeelightProEntity(this.registryIndex, main.entityId) ? "" : ` · ${localize(this.hass, "summary.yeelight_pro_hint")}`}</div>`;
+    const showHint = this.registryIndex?.status === "unavailable" && !isYeelightProEntity(this.registryIndex, main.entityId);
+    return html`<div class="empty-line">${message}${showHint ? ` · ${localize(this.hass, "summary.yeelight_pro_hint")}` : ""}</div>`;
   }
 
   private relatedEntities(config: YeelightCardConfig, main?: NormalizedEntity): NormalizedEntity[] {
@@ -429,11 +541,15 @@ export class YeelightBaseCard extends LitElement {
   }
 
   private autoRelatedEntityIds(main: NormalizedEntity | undefined): string[] {
-    if (this.definition.kind === "light") {
+    if (this.definition.kind === "light" || !main) {
       return [];
     }
-    const deviceId = registryDeviceId(this.registryIndex, main?.entityId);
-    return registryEntitiesForDevice(this.registryIndex, deviceId, { proOnly: this.definition.kind !== "device" }).filter((entityId) => entityId !== main?.entityId && !isHiddenEntity(this.registryIndex, entityId));
+    const deviceId = registryDeviceId(this.registryIndex, main.entityId);
+    // 仅当主实体本身为 Yeelight Pro 平台且非设备卡时按 Pro 平台收敛；标准 HA / 官方 yeelight 设备放开同设备聚合。
+    const proOnly = this.definition.kind !== "device" && isYeelightProEntity(this.registryIndex, main.entityId);
+    return registryEntitiesForDevice(this.registryIndex, deviceId, { proOnly }).filter(
+      (entityId) => entityId !== main.entityId && !isHiddenEntity(this.registryIndex, entityId)
+    );
   }
 
   private loadRegistry(): void {
@@ -443,7 +559,6 @@ export class YeelightBaseCard extends LitElement {
     }
     const request = ++this.registryRequest;
     loadRegistryIndex(hass).then((index) => {
-      // 注册表数据与 hass 快照无关：只要是最新一次请求且卡片仍挂载，就应用结果。
       if (request === this.registryRequest && this.isConnected) {
         this.registryIndex = index;
         this.requestUpdate();
@@ -452,6 +567,9 @@ export class YeelightBaseCard extends LitElement {
   }
 
   private scheduleHistory(): void {
+    if (!this.isConnected) {
+      return;
+    }
     const ids = this.historyEntityIds();
     const key = ids.length && this._hass?.callWS ? ids.join("|") : "";
     if (key === this.historyKey) {
@@ -462,18 +580,18 @@ export class YeelightBaseCard extends LitElement {
     if (!key) {
       return;
     }
-    void this.refreshHistory(ids);
-    this.historyTimer = window.setTimeout(() => void this.refreshHistory(ids), HISTORY_REFRESH_MS);
+    void this.refreshHistory(ids, key);
   }
 
-  private async refreshHistory(ids: string[]): Promise<void> {
-    const key = ids.join("|");
+  private async refreshHistory(ids: string[], expectedKey: string): Promise<void> {
     const result = await loadHistorySeries(this._hass, ids);
-    if (!this.isConnected || key !== this.historyKey) {
+    if (!this.isConnected || expectedKey !== this.historyKey) {
       return;
     }
     this.history = result;
     this.requestUpdate();
+    this.clearHistoryTimer();
+    this.historyTimer = window.setTimeout(() => void this.refreshHistory(ids, expectedKey), HISTORY_REFRESH_MS);
   }
 
   private historyEntityIds(): string[] {
@@ -487,13 +605,28 @@ export class YeelightBaseCard extends LitElement {
       .map((item) => item.entityId);
   }
 
-  private async run(event: Event, entityId: string, action: string, value?: string | number): Promise<void> {
+  private setError(message: string): void {
+    if (this.error !== message) {
+      this.error = message;
+      this.requestUpdate();
+    }
+  }
+
+  private async run(event: Event, entityId: string, action: string, value?: string | number | number[], rollback?: () => void): Promise<void> {
     event.stopPropagation();
-    this.error = "";
+    const lockKey = `${entityId}:${action}`;
+    if (this.inFlight.has(lockKey)) {
+      return;
+    }
+    this.inFlight.add(lockKey);
+    this.setError("");
     try {
       await executeDomainAction(this.hass, entityId, action, value);
     } catch (error) {
-      this.error = error instanceof Error ? error.message : String(error);
+      rollback?.();
+      this.setError(formatError(error));
+    } finally {
+      this.inFlight.delete(lockKey);
     }
   }
 
@@ -506,6 +639,12 @@ export class YeelightBaseCard extends LitElement {
   }
 
   private onTileKey(event: KeyboardEvent, entity: NormalizedEntity): void {
+    if (isNativeControlEvent(event, event.currentTarget as Element)) {
+      return;
+    }
+    if (event.target !== event.currentTarget) {
+      return;
+    }
     if (event.key !== "Enter" && event.key !== " ") {
       return;
     }
@@ -514,38 +653,54 @@ export class YeelightBaseCard extends LitElement {
     fireMoreInfo(this, entity.entityId);
   }
 
-  private async onIconClick(event: Event, entity: NormalizedEntity): Promise<void> {
+  private onIconClick(event: Event, entity: NormalizedEntity): void {
     event.stopPropagation();
     this.clearTapTimer();
-    this.error = "";
-    try {
-      await runLovelaceAction(this, this.hass, this.config!, entity, "icon_tap");
-    } catch (error) {
-      this.error = error instanceof Error ? error.message : String(error);
+    this.clearIconTapTimer();
+    if (resolvedActionName(this.config, "icon_double_tap") === "none") {
+      void this.runIconAction(entity, "icon_tap");
+      return;
     }
+    this.iconTapTimer = window.setTimeout(() => {
+      this.iconTapTimer = undefined;
+      void this.runIconAction(entity, "icon_tap");
+    }, 220);
   }
 
   private onIconDoubleClick(event: MouseEvent, entity: NormalizedEntity): void {
     event.stopPropagation();
-    event.preventDefault();
     this.clearTapTimer();
+    this.clearIconTapTimer();
+    if (resolvedActionName(this.config, "icon_double_tap") === "none") {
+      return;
+    }
+    event.preventDefault();
     void this.runIconAction(entity, "icon_double_tap");
   }
 
   private onIconHold(event: MouseEvent, entity: NormalizedEntity): void {
+    if (resolvedActionName(this.config, "icon_hold") === "none") {
+      return;
+    }
     event.stopPropagation();
     event.preventDefault();
     this.clearTapTimer();
+    this.clearIconTapTimer();
     void this.runIconAction(entity, "icon_hold");
   }
 
-  private async onSurfaceClick(event: MouseEvent, entity: NormalizedEntity): Promise<void> {
+  private onSurfaceClick(event: MouseEvent, entity: NormalizedEntity): void {
     if (isNativeControlEvent(event)) {
       return;
     }
     this.clearTapTimer();
+    if (resolvedActionName(this.config, "double_tap") === "none") {
+      void this.runAction(entity, "tap");
+      return;
+    }
     this.tapTimer = window.setTimeout(() => {
-      this.runAction(entity, "tap");
+      this.tapTimer = undefined;
+      void this.runAction(entity, "tap");
     }, 220);
   }
 
@@ -553,8 +708,11 @@ export class YeelightBaseCard extends LitElement {
     if (isNativeControlEvent(event)) {
       return;
     }
-    event.preventDefault();
     this.clearTapTimer();
+    if (resolvedActionName(this.config, "double_tap") === "none") {
+      return;
+    }
+    event.preventDefault();
     void this.runAction(entity, "double_tap");
   }
 
@@ -562,25 +720,46 @@ export class YeelightBaseCard extends LitElement {
     if (isNativeControlEvent(event)) {
       return;
     }
+    if (resolvedActionName(this.config, "hold") === "none") {
+      return;
+    }
     event.preventDefault();
     this.clearTapTimer();
     void this.runAction(entity, "hold");
   }
 
+  private onSurfaceKey(event: KeyboardEvent, entity: NormalizedEntity): void {
+    if (isNativeControlEvent(event)) {
+      return;
+    }
+    if (event.target !== event.currentTarget) {
+      return;
+    }
+    if (event.key !== "Enter" && event.key !== " ") {
+      return;
+    }
+    if (resolvedActionName(this.config, "tap") === "none") {
+      return;
+    }
+    event.preventDefault();
+    void this.runAction(entity, "tap");
+  }
+
   private async runAction(entity: NormalizedEntity, trigger: "tap" | "hold" | "double_tap"): Promise<void> {
+    this.setError("");
     try {
       await runLovelaceAction(this, this.hass, this.config!, entity, trigger);
     } catch (error) {
-      this.error = error instanceof Error ? error.message : String(error);
+      this.setError(formatError(error));
     }
   }
 
-  private async runIconAction(entity: NormalizedEntity, trigger: "icon_hold" | "icon_double_tap"): Promise<void> {
-    this.error = "";
+  private async runIconAction(entity: NormalizedEntity, trigger: "icon_tap" | "icon_hold" | "icon_double_tap"): Promise<void> {
+    this.setError("");
     try {
       await runLovelaceAction(this, this.hass, this.config!, entity, trigger);
     } catch (error) {
-      this.error = error instanceof Error ? error.message : String(error);
+      this.setError(formatError(error));
     }
   }
 
@@ -591,12 +770,79 @@ export class YeelightBaseCard extends LitElement {
     }
   }
 
+  private clearIconTapTimer(): void {
+    if (this.iconTapTimer !== undefined) {
+      window.clearTimeout(this.iconTapTimer);
+      this.iconTapTimer = undefined;
+    }
+  }
+
   private clearHistoryTimer(): void {
     if (this.historyTimer !== undefined) {
       window.clearTimeout(this.historyTimer);
       this.historyTimer = undefined;
     }
   }
+}
+
+function configuredEntityNames(config: YeelightCardConfig): Map<string, string> {
+  const map = new Map<string, string>();
+  for (const item of config.entities ?? []) {
+    if (typeof item === "object" && item.entity && item.name) {
+      map.set(item.entity, item.name);
+    }
+  }
+  return map;
+}
+
+function resolveConfiguredName(
+  hass: HomeAssistant | undefined,
+  registryIndex: RegistryIndex | undefined,
+  entity: NormalizedEntity,
+  nameConfig: EntityNameConfig | undefined
+): string {
+  if (!nameConfig) {
+    return "";
+  }
+  if (typeof nameConfig === "string") {
+    return nameConfig;
+  }
+  const stateObj = hass?.states?.[entity.entityId];
+  if (stateObj && typeof hass?.formatEntityName === "function") {
+    try {
+      const formatted = hass.formatEntityName(stateObj, nameConfig);
+      if (typeof formatted === "string" && formatted.trim()) {
+        return formatted.trim();
+      }
+    } catch {
+      // fall through to local formatting
+    }
+  }
+  const parts = Array.isArray(nameConfig) ? nameConfig : [nameConfig];
+  const device = deviceForEntity(registryIndex, entity.entityId);
+  const area = areaNameForEntity(registryIndex, entity.entityId);
+  return parts
+    .map((part) => {
+      if (typeof part === "string") return part;
+      if (part.type === "text") return part.text ?? "";
+      if (part.type === "entity") return entity.name;
+      if (part.type === "device") return String(device?.name_by_user || device?.name || entity.name);
+      if (part.type === "area") return area ?? "";
+      return "";
+    })
+    .map((item) => item.trim())
+    .filter(Boolean)
+    .join(" ");
+}
+
+function formatError(error: unknown): string {
+  if (error instanceof Error) {
+    return error.message;
+  }
+  if (error && typeof error === "object" && "message" in error && typeof (error as { message?: unknown }).message === "string") {
+    return (error as { message: string }).message;
+  }
+  return String(error);
 }
 
 function uniqueEntity(entity: NormalizedEntity, index: number, entities: NormalizedEntity[]): boolean {
@@ -615,8 +861,44 @@ function supportsBrightness(entity: NormalizedEntity): boolean {
   return modes.length > 0 && modes.some((mode) => BRIGHTNESS_COLOR_MODES.has(mode));
 }
 
+function supportsColorTemp(entity: NormalizedEntity): boolean {
+  if (numberAttr(entity.attributes, "color_temp_kelvin") !== undefined) {
+    return true;
+  }
+  const modes = stringArrayAttr(entity.attributes, "supported_color_modes");
+  return modes.some((mode) => COLOR_TEMP_MODES.has(mode));
+}
+
+function colorTempBounds(entity: NormalizedEntity): { min: number; max: number; value: number } {
+  const rawMin = numberAttr(entity.attributes, "min_color_temp_kelvin") ?? 2000;
+  const rawMax = numberAttr(entity.attributes, "max_color_temp_kelvin") ?? 6500;
+  const min = rawMax > rawMin ? rawMin : 2000;
+  const max = rawMax > rawMin ? rawMax : 6500;
+  const current = numberAttr(entity.attributes, "color_temp_kelvin");
+  const value = current !== undefined ? Math.min(max, Math.max(min, Math.round(current))) : Math.round((min + max) / 2);
+  return { min, max, value };
+}
+
+function supportsColor(entity: NormalizedEntity): boolean {
+  if (Array.isArray(entity.attributes.rgb_color) && entity.attributes.rgb_color.length === 3) {
+    return true;
+  }
+  const modes = stringArrayAttr(entity.attributes, "supported_color_modes");
+  return modes.some((mode) => COLOR_MODES.has(mode));
+}
+
+function rgbHexFromAttributes(attrs: Record<string, unknown>): string {
+  const rgb = attrs.rgb_color;
+  if (Array.isArray(rgb) && rgb.length === 3 && rgb.every((n) => typeof n === "number" && Number.isFinite(n))) {
+    const [r, g, b] = rgb.map((n) => Math.min(255, Math.max(0, Math.round(n))).toString(16).padStart(2, "0"));
+    return `#${r}${g}${b}`;
+  }
+  return "#ffb84d";
+}
+
 function isHistoricEntity(entity: NormalizedEntity): boolean {
-  return entity.domain === "sensor" && entity.available && (entity.stateClass !== undefined || Number.isFinite(Number(entity.state)));
+  const trimmed = entity.state.trim();
+  return entity.domain === "sensor" && entity.available && (entity.stateClass !== undefined || (Boolean(trimmed) && Number.isFinite(Number(trimmed))));
 }
 
 function healthTone(entity: NormalizedEntity): "good" | "warn" | "danger" | "" {
@@ -624,6 +906,15 @@ function healthTone(entity: NormalizedEntity): "good" | "warn" | "danger" | "" {
     return "danger";
   }
   if (entity.domain === "binary_sensor") {
+    if (entity.state === "unknown") {
+      return "warn";
+    }
+    if (entity.deviceClass && DANGER_HEALTH_CLASSES.has(entity.deviceClass)) {
+      return entity.state === "on" ? "danger" : "good";
+    }
+    if (entity.deviceClass && WARN_HEALTH_CLASSES.has(entity.deviceClass)) {
+      return entity.state === "on" ? "warn" : "good";
+    }
     return entity.state === "on" ? "good" : "warn";
   }
   if (entity.domain === "update") {

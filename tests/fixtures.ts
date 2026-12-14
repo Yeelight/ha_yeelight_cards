@@ -10,8 +10,8 @@ export function hass(states: Record<string, HassEntity>, calls: Array<Record<str
     states,
     connected: true,
     locale: { language: "zh-Hans" },
-    callService: async (domain, service, data) => {
-      calls.push({ domain, service, data });
+    callService: async (domain, service, data, target) => {
+      calls.push(target ? { domain, service, data, target } : { domain, service, data });
     },
     callWS: async <T = unknown>(message: Record<string, unknown>) => registryResponse<T>(registry, message)
   };

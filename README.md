@@ -81,12 +81,13 @@ entities:
 
 The visual editor exposes Home Assistant native fields:
 
-- `entity`, `entities`, `title`, `name`, `icon`, `theme`, `columns`
+- `entity`, `entities`, `title`, `name` (supports HA structured `entity_name`), `icon`, `icon_height`, `color`, `theme`, `columns`
 - layout and appearance: `layout`, `content_layout`, `appearance`,
-  `fill_container`, `vertical`
+  `fill_container` (YAML also accepts legacy `vertical`)
 - display controls: `primary_info`, `secondary_info`, `state_content`,
-  `icon_type`, `icon_shape`, `show_entity_picture`, `show_name`, `show_icon`,
-  `show_state`, `hide_state`, `show_controls`, `state_color`
+  `icon_type`, `icon_shape`, `show_name`, `show_state`, `show_controls`,
+  `state_color` (YAML also remains compatible with legacy `hide_state`,
+  `show_icon`, and `show_entity_picture`)
 - HA data: `show_history` (default `true`) draws a 24-hour recorder sparkline
   and min/max range for numeric sensors; `show_diagnostics` (default `true`)
   keeps entities whose `entity_category` is `diagnostic` on device cards
@@ -107,8 +108,10 @@ class also exposes static `getConfigElement()` and `getStubConfig()`.
 
 Cards only use standard Home Assistant services:
 
-- `light.turn_on` / `light.turn_off`, including brightness percentage and
-  effect selection when the entity exposes those attributes
+- `light.turn_on` / `light.turn_off`, including brightness percentage,
+  `color_temp_kelvin`, `rgb_color`, and effect selection when the entity
+  exposes those attributes
+- `homeassistant.turn_on` / `homeassistant.turn_off` / `homeassistant.toggle` for `group` entities
 - `switch.turn_on` / `switch.turn_off`
 - `fan.turn_on` / `fan.turn_off` / `fan.set_percentage`
 - `button.press`
@@ -131,9 +134,9 @@ has no sparkline.
 ## Yeelight Pro Awareness
 
 When Home Assistant registry APIs are available, cards identify entities from
-the `yeelight_pro` platform (or devices whose identifiers use the
-`yeelight_pro` domain), show a "Yeelight Pro" chip and badge the card, and can
-auto-group same-device Yeelight Pro entities into room, channel, strip, health,
+the `yeelight_pro` or `lucore_gateway` platforms (or devices whose identifiers
+use those domains), show a "Yeelight Pro" chip and badge the card, and can
+auto-group same-device entities into room, channel, strip, health,
 scene, panel, and device summaries. The device card lists every entity of the
 device regardless of platform. Colours come from the theme's `--yl-*` brand
 variables (`--yl-accent`, `--yl-warm`, `--yl-surface`, `--yl-border`, …)
@@ -154,7 +157,7 @@ npm run test:browser
 For a live Home Assistant validation:
 
 ```bash
-HA_LIVE_URL=http://localhost:18124/yeelight-cards-live-validation/cards \
+HA_LIVE_URL=http://<your-ha-host>:8123/<dashboard>/<view> \
 HA_LIVE_USERNAME=<username> \
 HA_LIVE_PASSWORD=<password> \
 npm run test:ha-live

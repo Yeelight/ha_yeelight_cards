@@ -13,6 +13,7 @@ export type EntityRegistryEntry = {
   area_id?: string | null;
   original_name?: string | null;
   hidden_by?: string | null;
+  hidden?: boolean;
   disabled_by?: string | null;
   unique_id?: string;
 };
@@ -49,16 +50,35 @@ export type RegistryIndex = {
 };
 
 type RegistrySource = object;
-type CacheEntry = { promise: Promise<RegistryIndex>; expires: number };
+type CacheEntry = { promise: Promise<RegistryIndex>; expires: number; resolved?: RegistryIndex };
 
 // 以 hass.connection 为键：HA 每次状态更新都会生成新的 hass 快照对象，
 // 若以 hass 对象为键，缓存永远不命中，每张卡每次状态变化都会重发注册表请求。
-// 注册表很少变化，但新接入的设备要能在不刷新页面的情况下出现：10 分钟后下一次调用重新拉取。
+// 正常结果缓存 10 分钟；失败时仅短退避 15 秒，避免网络抖动后长期锁死。
 const cache = new WeakMap<RegistrySource, CacheEntry>();
 const CACHE_TTL_MS = 10 * 60 * 1000;
+const FAILURE_TTL_MS = 15 * 1000;
+
+export function peekRegistryIndex(hass: HomeAssistant | undefined): RegistryIndex | undefined {
+  if (!hass) {
+    return undefined;
+  }
+  const live = buildIndexFromHassCaches(hass);
+  if (live) {
+    return live;
+  }
+  return cache.get(cacheKey(hass))?.resolved;
+}
 
 export function loadRegistryIndex(hass: HomeAssistant | undefined): Promise<RegistryIndex> {
-  if (!hass?.callWS) {
+  if (!hass) {
+    return Promise.resolve(unavailableIndex());
+  }
+  const live = buildIndexFromHassCaches(hass);
+  if (live) {
+    return Promise.resolve(live);
+  }
+  if (!hass.callWS) {
     return Promise.resolve(unavailableIndex());
   }
   const key = cacheKey(hass);
@@ -68,10 +88,16 @@ export function loadRegistryIndex(hass: HomeAssistant | undefined): Promise<Regi
   }
   const entry: CacheEntry = { promise: Promise.resolve(unavailableIndex()), expires: Infinity };
   entry.promise = loadFromHass(hass)
-    .catch(() => unavailableIndex())
     .then((index) => {
-      entry.expires = Date.now() + CACHE_TTL_MS;
+      entry.resolved = index;
+      entry.expires = Date.now() + (index.status === "ready" ? CACHE_TTL_MS : FAILURE_TTL_MS);
       return index;
+    })
+    .catch(() => {
+      const fallback = unavailableIndex();
+      entry.resolved = fallback;
+      entry.expires = Date.now() + FAILURE_TTL_MS;
+      return fallback;
     });
   cache.set(key, entry);
   return entry.promise;
@@ -133,12 +159,46 @@ export function categoryRank(category: EntityCategory | undefined): number {
   return category === "config" ? 1 : 0;
 }
 
+/** 优先读取 HA 前端已在 hass.entities / hass.devices / hass.areas 暴露的实时缓存（普通成员可用、零 WS 往返）。 */
+function buildIndexFromHassCaches(hass: HomeAssistant): RegistryIndex | undefined {
+  if (!hass.entities || typeof hass.entities !== "object") {
+    return undefined;
+  }
+  const entityEntries = Object.entries(hass.entities);
+  if (!entityEntries.length) {
+    return undefined;
+  }
+  const entities: EntityRegistryEntry[] = entityEntries.map(([key, value]) => ({
+    entity_id: typeof value?.entity_id === "string" ? value.entity_id : key,
+    platform: typeof value?.platform === "string" ? value.platform : null,
+    device_id: typeof value?.device_id === "string" ? value.device_id : null,
+    entity_category: typeof value?.entity_category === "string" ? value.entity_category : null,
+    area_id: typeof value?.area_id === "string" ? value.area_id : null,
+    hidden_by: typeof value?.hidden_by === "string" ? value.hidden_by : null,
+    hidden: value?.hidden === true
+  }));
+  const devices: DeviceRegistryEntry[] = hass.devices && typeof hass.devices === "object"
+    ? Object.entries(hass.devices).map(([key, value]) => ({ ...(value as DeviceRegistryEntry), id: typeof value?.id === "string" ? value.id : key }))
+    : [];
+  const areas: AreaRegistryEntry[] = hass.areas && typeof hass.areas === "object"
+    ? Object.entries(hass.areas).map(([key, value]) => ({
+        area_id: typeof value?.area_id === "string" ? value.area_id : key,
+        name: typeof value?.name === "string" ? value.name : ""
+      }))
+    : [];
+  return buildRegistryIndex(entities, devices, areas);
+}
+
 async function loadFromHass(hass: HomeAssistant): Promise<RegistryIndex> {
   const [entities, devices, areas] = await Promise.all([
-    loadRegistryList<EntityRegistryEntry>(hass, "entity_registry/list", "config/entity_registry/list"),
-    loadRegistryList<DeviceRegistryEntry>(hass, "device_registry/list", "config/device_registry/list").catch(() => []),
-    loadRegistryList<AreaRegistryEntry>(hass, "config/area_registry/list", "area_registry/list").catch(() => [])
+    loadEntityRegistry(hass),
+    loadSingleRegistryList<DeviceRegistryEntry>(hass, "config/device_registry/list").catch(() => []),
+    loadSingleRegistryList<AreaRegistryEntry>(hass, "config/area_registry/list").catch(() => [])
   ]);
+  return buildRegistryIndex(entities, devices, areas);
+}
+
+function buildRegistryIndex(entities: EntityRegistryEntry[], devices: DeviceRegistryEntry[], areas: AreaRegistryEntry[]): RegistryIndex {
   const yeelightDeviceIds = new Set(devices.filter(isYeelightProDevice).map((device) => device.id).filter((id): id is string => Boolean(id)));
   const entitySources = new Map<string, "yeelight_pro" | "other">();
   const entityDeviceIds = new Map<string, string>();
@@ -159,7 +219,7 @@ async function loadFromHass(hass: HomeAssistant): Promise<RegistryIndex> {
     if (typeof entity.area_id === "string" && entity.area_id) {
       entityAreaIds.set(entityId, entity.area_id);
     }
-    if (typeof entity.hidden_by === "string" && entity.hidden_by) {
+    if ((typeof entity.hidden_by === "string" && entity.hidden_by) || entity.hidden === true) {
       hiddenEntities.add(entityId);
     }
     entitySources.set(entityId, isYeelightProPlatform(entity.platform) || (typeof entity.device_id === "string" && yeelightDeviceIds.has(entity.device_id)) ? "yeelight_pro" : "other");
@@ -176,12 +236,47 @@ async function loadFromHass(hass: HomeAssistant): Promise<RegistryIndex> {
   };
 }
 
-async function loadRegistryList<T>(hass: HomeAssistant, primaryType: string, fallbackType: string): Promise<T[]> {
+/** 优先调用标准命令 config/entity_registry/list；非管理员无权限时回落到 config/entity_registry/list_for_display。 */
+async function loadEntityRegistry(hass: HomeAssistant): Promise<EntityRegistryEntry[]> {
   try {
-    return normalizeRegistryList<T>(await hass.callWS?.({ type: primaryType }));
-  } catch (error) {
-    return normalizeRegistryList<T>(await hass.callWS?.({ type: fallbackType }));
+    const full = await hass.callWS?.({ type: "config/entity_registry/list" });
+    return normalizeRegistryList<EntityRegistryEntry>(full);
+  } catch {
+    const display = await hass.callWS?.({ type: "config/entity_registry/list_for_display" });
+    return normalizeDisplayEntities(display);
   }
+}
+
+async function loadSingleRegistryList<T>(hass: HomeAssistant, type: string): Promise<T[]> {
+  return normalizeRegistryList<T>(await hass.callWS?.({ type }));
+}
+
+function normalizeDisplayEntities(value: unknown): EntityRegistryEntry[] {
+  if (Array.isArray(value)) {
+    return value as EntityRegistryEntry[];
+  }
+  if (!value || typeof value !== "object") {
+    return [];
+  }
+  const payload = value as { entities?: unknown; entity_categories?: Record<string, string> };
+  if (!Array.isArray(payload.entities)) {
+    return [];
+  }
+  const categories = payload.entity_categories ?? {};
+  return payload.entities
+    .filter((item): item is Record<string, unknown> => Boolean(item && typeof item === "object"))
+    .map((item) => {
+      const rawCategory = item.entity_category ?? (item.ec !== undefined ? categories[String(item.ec)] ?? (item.ec === 0 ? "config" : item.ec === 1 ? "diagnostic" : undefined) : undefined);
+      return {
+        entity_id: typeof item.entity_id === "string" ? item.entity_id : typeof item.ei === "string" ? item.ei : undefined,
+        platform: typeof item.platform === "string" ? item.platform : typeof item.pl === "string" ? item.pl : null,
+        device_id: typeof item.device_id === "string" ? item.device_id : typeof item.di === "string" ? item.di : null,
+        area_id: typeof item.area_id === "string" ? item.area_id : typeof item.ai === "string" ? item.ai : null,
+        entity_category: typeof rawCategory === "string" ? rawCategory : null,
+        hidden_by: typeof item.hidden_by === "string" ? item.hidden_by : null,
+        hidden: item.hidden === true || item.hb === true
+      };
+    });
 }
 
 function normalizeRegistryList<T>(value: unknown): T[] {
@@ -192,12 +287,12 @@ function cacheKey(hass: HomeAssistant): RegistrySource {
   return hass.connection ?? hass;
 }
 
-function isYeelightProDevice(device: DeviceRegistryEntry): boolean {
+export function isYeelightProDevice(device: DeviceRegistryEntry): boolean {
   return normalizeIdentifiers(device.identifiers).some(([domain]) => isYeelightProPlatform(domain));
 }
 
 /** 兼容设备注册表两种 identifiers 格式：旧版 [domain, id] 元组，新版 {domain: id} 对象。 */
-function normalizeIdentifiers(value: unknown): Array<[string, string]> {
+export function normalizeIdentifiers(value: unknown): Array<[string, string]> {
   if (!Array.isArray(value)) {
     return [];
   }
@@ -217,7 +312,7 @@ function normalizeIdentifiers(value: unknown): Array<[string, string]> {
     .filter((item): item is [string, string] => Boolean(item));
 }
 
-function isYeelightProPlatform(value: unknown): boolean {
+export function isYeelightProPlatform(value: unknown): boolean {
   return typeof value === "string" && YEELIGHT_PRO_PLATFORMS.has(value);
 }
 

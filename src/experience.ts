@@ -2,28 +2,51 @@ import { localize } from "./i18n";
 import { stateLabel, stringArrayAttr } from "./entity";
 import type { CardKind, HomeAssistant, NormalizedEntity } from "./types";
 
-export function healthLabel(hass: HomeAssistant | undefined, entity: NormalizedEntity): string {
+export function healthRole(hass: HomeAssistant | undefined, entity: NormalizedEntity): string | undefined {
   const text = entityText(entity);
   if (/firmware|固件/.test(text)) return localize(hass, "health.firmware");
   if (/lan|局域网/.test(text)) return localize(hass, "health.lan");
   if (/gateway|网关/.test(text)) return localize(hass, "health.gateway");
   if (/cloud|云/.test(text)) return localize(hass, "health.cloud");
   if (/online|在线/.test(text)) return localize(hass, "health.online");
-  return entity.name;
+  return undefined;
 }
 
-export function experienceLabel(hass: HomeAssistant | undefined, entity: NormalizedEntity): string {
+export function healthLabel(hass: HomeAssistant | undefined, entity: NormalizedEntity): string {
+  return healthRole(hass, entity) ?? entity.name;
+}
+
+export function experienceRole(hass: HomeAssistant | undefined, entity: NormalizedEntity): string | undefined {
   const text = entityText(entity);
   if (entity.domain === "light" && /ambient|氛围|辅光|背光/.test(text)) return localize(hass, "experience.ambient");
   if (entity.domain === "light" && /night|夜灯|起夜/.test(text)) return localize(hass, "experience.night");
   if (entity.domain === "light" && /strip|led|灯带|彩光|gradient|flow/.test(text)) return localize(hass, "experience.strip");
   if (entity.domain === "light") return localize(hass, "experience.main_light");
-  if (entity.domain === "switch") return /relay|继电器|开关/.test(text) ? localize(hass, "experience.relay") : entity.name;
-  if (entity.domain === "select") return /scene|mode|effect|场景|模式|效果|律动|节律/.test(text) ? localize(hass, "experience.mode") : entity.name;
+  if (entity.domain === "switch" && /relay|继电器|开关/.test(text)) return localize(hass, "experience.relay");
+  if (entity.domain === "select" && /scene|mode|effect|场景|模式|效果|律动|节律/.test(text)) return localize(hass, "experience.mode");
   if (entity.domain === "button" || entity.domain === "scene") return localize(hass, "experience.scene");
-  if (entity.domain === "number") return /duration|time|delay|speed|时长|延时|速度|渐变/.test(text) ? localize(hass, "experience.effect_param") : entity.name;
-  if (entity.domain === "sensor" || entity.domain === "binary_sensor") return healthLabel(hass, entity);
-  return entity.name;
+  if (entity.domain === "number" && /duration|time|delay|speed|时长|延时|速度|渐变/.test(text)) return localize(hass, "experience.effect_param");
+  if (entity.domain === "sensor" || entity.domain === "binary_sensor") return healthRole(hass, entity);
+  return undefined;
+}
+
+export function experienceLabel(hass: HomeAssistant | undefined, entity: NormalizedEntity): string {
+  return experienceRole(hass, entity) ?? entity.name;
+}
+
+/** 磁贴主标题优先用 entities[].name → friendly_name，仅在无可读名时回落到语义角色名；角色作为副标提示。 */
+export function resolveTileHeading(
+  hass: HomeAssistant | undefined,
+  entity: NormalizedEntity,
+  kind: CardKind,
+  customName?: string
+): { title: string; role?: string } {
+  const role = kind === "health" ? healthRole(hass, entity) : experienceRole(hass, entity);
+  const title = customName?.trim() || (entity.hasFriendlyName ? entity.name : role || entity.name);
+  const normalizedTitle = title.trim().toLowerCase();
+  const normalizedRole = role?.trim().toLowerCase();
+  const showRole = Boolean(role && normalizedRole !== normalizedTitle);
+  return { title, role: showRole ? role : undefined };
 }
 
 export function supportsRelatedKind(kind: CardKind, entity: NormalizedEntity): boolean {
@@ -53,7 +76,7 @@ export function relatedRank(kind: CardKind, entity: NormalizedEntity): number {
   const text = entityText(entity);
   if (kind === "device") {
     // 设备卡：可控主能力在前，只读测量居中，更新/事件垫底；诊断类再由 entity_category 整体后移。
-    if (entity.domain === "light") return 0;
+    if (entity.domain === "light" || entity.domain === "group") return 0;
     if (["switch", "fan", "cover", "climate", "lock", "media_player"].includes(entity.domain)) return 1;
     if (["button", "scene", "select"].includes(entity.domain)) return 2;
     if (entity.domain === "number") return 3;
@@ -77,6 +100,7 @@ export function relatedRank(kind: CardKind, entity: NormalizedEntity): number {
     return 3;
   }
   if (entity.domain === "light" && /ambient|氛围|night|夜灯|strip|灯带/.test(text)) return 0;
+  if (entity.domain === "group") return 0;
   if (entity.domain === "switch") return 1;
   if (entity.domain === "select" || entity.domain === "scene" || entity.domain === "button") return 2;
   if (entity.domain === "number") return 3;
@@ -95,7 +119,7 @@ function isLowSignalUnknown(entity: NormalizedEntity): boolean {
 }
 
 function isLightingLayer(entity: NormalizedEntity): boolean {
-  return entity.domain === "light";
+  return entity.domain === "light" || entity.domain === "group";
 }
 
 function isRelayEntity(entity: NormalizedEntity): boolean {

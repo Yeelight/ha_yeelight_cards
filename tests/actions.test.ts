@@ -11,9 +11,12 @@ describe("actions", () => {
     expect(calls).toEqual([{ domain: "number", service: "set_value", data: { entity_id: "number.timeout", value: 4 } }]);
   });
 
-  it("rejects unavailable write actions", async () => {
-    const ha = hass({ "switch.bad": entity("switch.bad", "unavailable") });
-    await expect(executeDomainAction(ha, "switch.bad", "turn_on")).rejects.toThrow("not available");
+  it("rejects unavailable write actions with localized errors", async () => {
+    const zh = hass({ "switch.bad": entity("switch.bad", "unavailable") });
+    await expect(executeDomainAction(zh, "switch.bad", "turn_on")).rejects.toThrow("不可用");
+    const en = hass({ "switch.bad": entity("switch.bad", "unavailable") });
+    en.locale = { language: "en" };
+    await expect(executeDomainAction(en, "switch.bad", "turn_on")).rejects.toThrow("not available");
   });
 
   it("maps Yeelight light experience controls to light.turn_on", async () => {
@@ -130,8 +133,8 @@ describe("actions", () => {
 
     expect(calls).toEqual([
       { domain: "light", service: "turn_on", data: { brightness_pct: 30 } },
-      { domain: "light", service: "turn_on", data: { brightness_pct: 40, area_id: "bedroom" } },
-      { domain: "scene", service: "turn_on", data: { entity_id: "scene.sleep" } }
+      { domain: "light", service: "turn_on", data: { brightness_pct: 40 }, target: { area_id: "bedroom" } },
+      { domain: "scene", service: "turn_on", data: {}, target: { entity_id: "scene.sleep" } }
     ]);
   });
 });

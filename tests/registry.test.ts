@@ -83,11 +83,11 @@ describe("registry index", () => {
 
       await loadRegistryIndex(snapshot());
       await loadRegistryIndex(snapshot());
-      expect(calls.filter((type) => type === "entity_registry/list")).toHaveLength(1);
+      expect(calls.filter((type) => type === "config/entity_registry/list")).toHaveLength(1);
 
       vi.setSystemTime(Date.now() + 11 * 60 * 1000);
       await loadRegistryIndex(snapshot());
-      expect(calls.filter((type) => type === "entity_registry/list")).toHaveLength(2);
+      expect(calls.filter((type) => type === "config/entity_registry/list")).toHaveLength(2);
     } finally {
       vi.useRealTimers();
     }
