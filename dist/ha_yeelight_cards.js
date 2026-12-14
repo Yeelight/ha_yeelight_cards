@@ -2023,7 +2023,7 @@ function Kt(e) {
 }
 //#endregion
 //#region src/registry.ts
-var qt = new Set(["yeelight_pro"]), Jt = /* @__PURE__ */ new WeakMap(), Yt = 600 * 1e3;
+var qt = new Set(["yeelight_pro", "lucore_gateway"]), Jt = /* @__PURE__ */ new WeakMap(), Yt = 600 * 1e3;
 function Xt(e) {
 	if (!e?.callWS) return Promise.resolve(pn());
 	let t = ln(e), n = Jt.get(t);

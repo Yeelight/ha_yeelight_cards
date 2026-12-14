@@ -1,6 +1,6 @@
 import type { HomeAssistant } from "./types";
 
-const YEELIGHT_PRO_PLATFORMS = new Set(["yeelight_pro"]);
+const YEELIGHT_PRO_PLATFORMS = new Set(["yeelight_pro", "lucore_gateway"]);
 
 export type EntityCategory = "config" | "diagnostic";
 
