@@ -67,7 +67,7 @@ jobs:
           {
             echo "### Yeelight Cards $RELEASE_TAG"
             echo
-            echo '```
+            echo '```'
             sha256sum dist/ha_yeelight_cards.js
             echo '```'
           } >> "$GITHUB_STEP_SUMMARY"
