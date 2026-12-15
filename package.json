@@ -9,7 +9,9 @@
     "lint": "tsc --noEmit",
     "test": "vitest --run",
     "test:browser": "node scripts/browser-assertions.mjs",
-    "test:ha-live": "node scripts/ha-live-assertions.mjs"
+    "test:ha-live": "node scripts/ha-live-assertions.mjs",
+    "validate:release": "node scripts/validate-release.mjs",
+    "release:notes": "node scripts/release-notes.mjs"
   },
   "dependencies": {
     "lit": "^3.3.0"

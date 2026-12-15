@@ -1,0 +1,73 @@
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Existing tag to publish, for example v0.1.1"
+        required: true
+        type: string
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    env:
+      RELEASE_TAG: ${{ github.event.inputs.tag || github.ref_name }}
+    steps:
+      - name: Checkout tag
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.inputs.tag || github.ref }}
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Install Playwright browsers
+        run: npx playwright install --with-deps chromium
+
+      - name: Run release gate
+        run: |
+          npm run lint
+          npm test
+          npm run build
+          npm run test:browser
+
+      - name: Verify committed HACS bundle matches the build
+        run: git diff --exit-code --stat dist/ha_yeelight_cards.js
+
+      - name: Release validation
+        run: npm run validate:release
+
+      - name: Extract bilingual release notes
+        run: node scripts/release-notes.mjs --tag "$RELEASE_TAG" --out dist/release-notes.md
+
+      - name: Publish GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release view "$RELEASE_TAG" >/dev/null 2>&1 || \
+            gh release create "$RELEASE_TAG" --verify-tag \
+              --title "Yeelight Cards $RELEASE_TAG" \
+              --notes-file dist/release-notes.md
+          gh release upload "$RELEASE_TAG" dist/ha_yeelight_cards.js --clobber
+
+      - name: Record bundle checksum
+        run: |
+          {
+            echo "### Yeelight Cards $RELEASE_TAG"
+            echo
+            echo '```
+            sha256sum dist/ha_yeelight_cards.js
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"

@@ -53,7 +53,9 @@ HACS 应该通过以下路径加载卡片 bundle：
 
 ### 手动安装
 
-构建或下载 `dist/ha_yeelight_cards.js`，复制到：
+自行构建（`npm run build`），或从
+[最新 GitHub Release](https://github.com/Yeelight/ha_yeelight_cards/releases)
+下载 `dist/ha_yeelight_cards.js`，然后复制到：
 
 ```text
 /config/www/ha_yeelight_cards/ha_yeelight_cards.js
@@ -138,6 +140,7 @@ npm run build
 npm run lint
 npm test
 npm run test:browser
+npm run validate:release
 ```
 
 真实 Home Assistant 验证：
@@ -157,5 +160,11 @@ npm run test:ha-live
 - 它不替代所有通用卡片；基础实体仍优先使用 HA Tile/Light 等原生卡片。
 
 ## 许可证
+
+## 更新日志
+
+双语发布说明见 [CHANGELOG.md](CHANGELOG.md)。发布由 `v*` 标签自动触发：GitHub Actions
+依次执行 lint、测试、构建、浏览器冒烟和 `npm run validate:release`，通过后把
+`dist/ha_yeelight_cards.js` 附到 GitHub Release，供 HACS 下载。
 
 MIT License

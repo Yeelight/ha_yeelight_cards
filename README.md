@@ -54,7 +54,9 @@ HACS should serve the card bundle from:
 
 ### Manual Installation
 
-Build or download `dist/ha_yeelight_cards.js`, copy it to:
+Build it with `npm run build`, or download `dist/ha_yeelight_cards.js` from the
+[latest GitHub Release](https://github.com/Yeelight/ha_yeelight_cards/releases),
+then copy it to:
 
 ```text
 /config/www/ha_yeelight_cards/ha_yeelight_cards.js
@@ -152,6 +154,7 @@ npm run build
 npm run lint
 npm test
 npm run test:browser
+npm run validate:release
 ```
 
 For a live Home Assistant validation:
@@ -171,6 +174,13 @@ npm run test:ha-live
   or push subscriptions.
 - It avoids generic card replacement scope; standard HA Tile/Light cards remain
   the right default for basic entities.
+
+## Changelog
+
+Bilingual release notes live in [CHANGELOG.md](CHANGELOG.md). Releases are
+published automatically from `v*` tags: GitHub Actions runs lint, tests, build,
+browser smoke and `npm run validate:release`, then attaches
+`dist/ha_yeelight_cards.js` to the GitHub Release that HACS downloads from.
 
 ## License
 
